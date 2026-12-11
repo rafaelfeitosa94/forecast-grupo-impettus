@@ -1,8 +1,9 @@
 """
 Atualiza e publica o Forecast:
   1. extract.py  — coleta no SQL Server (mesmas queries do coletor do ERP / SRVTESTE)
-  2. forecast.py — projeções Prophet
-  3. git commit dos dados (data/*.npz, data/meta.json) e git push -> o Vercel publica sozinho
+  2. depara.py   — produtos Amstel/Praya novos entram no de-para (as linhas editadas ficam)
+  3. forecast.py — projeções Prophet
+  4. git commit dos dados (data/*.npz, data/meta.json) e git push -> o Vercel publica sozinho
 
 Uso:
   python publicar.py                 # tudo
@@ -18,7 +19,7 @@ from datetime import datetime
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 LOG_DIR = os.path.join(ROOT, "data", "logs")
-ARQUIVOS = ["data/meta.json", "data/kpi.npz", "data/cupons.npz", "data/produtos.npz", "data/previsao.npz"]
+ARQUIVOS = ["depara_amstel_praya.csv", "data/meta.json", "data/kpi.npz", "data/cupons.npz", "data/produtos.npz", "data/previsao.npz"]
 
 
 def rodar(cmd, **kw):
@@ -37,6 +38,7 @@ def main():
     py = sys.executable
     if not a.sem_extrair:
         rodar([py, "-u", "extract.py"])
+    rodar([py, "-u", "depara.py"])        # acrescenta produtos Amstel/Praya novos ao de-para
     rodar([py, "-u", "forecast.py"])
     if a.sem_enviar:
         return

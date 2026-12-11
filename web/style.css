@@ -112,15 +112,18 @@ button { font-family: inherit; cursor: pointer; }
 .bloco h2 { margin-bottom: 10px; }
 .bloco-topo { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
 .bloco-topo h2 { margin: 0; }
-.grade-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
-.grade-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+/* grades: todos lado a lado quando cabem inteiros; se não cabem, um abaixo do outro (app.js: ajustarGrade) */
+.grade-2 { display: grid; grid-template-columns: repeat(var(--n, 2), minmax(0, 1fr)); gap: 16px; }
+.grade-3 { display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); gap: 16px; }
+.empilhado { grid-template-columns: minmax(0, 1fr) !important; }
+.conteudo, .painel, .familia { min-width: 0; }
 .nota { font-size: 11px; color: var(--muted); margin: 8px 0 0; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; padding: 3px; gap: 2px; }
 .seg button { border: 0; background: none; color: var(--ink2); font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 7px; }
 .seg button.ativo { background: var(--chip); color: var(--ink); }
 
 /* KPI cards */
-.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; }
+.cards { display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); gap: 14px; }
 .kpi { padding: 16px 18px; position: relative; overflow: hidden; }
 .kpi::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--accent); }
 .kpi-nome { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; font-weight: 700; color: var(--muted); }
@@ -176,7 +179,14 @@ button { font-family: inherit; cursor: pointer; }
 
 /* foco */
 .familia { display: flex; flex-direction: column; gap: 14px; margin-bottom: 26px; }
-.familia-cab { display: flex; align-items: baseline; gap: 12px; }
+.familia-cab { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.fam-selo { font-family: var(--f-titulo); font-size: 22px; font-weight: 700; color: #fff; background: var(--fam); border-radius: 10px; padding: 4px 14px; letter-spacing: .02em; }
+.fam-desc { font-size: 12px; color: var(--muted); flex-basis: 100%; }
+.kpi.fam-kpi::before { background: var(--fam); }
+.primeira { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; font-weight: 700; color: var(--ink2); background: var(--chip); border-radius: 5px; padding: 0 6px; white-space: nowrap; }
+.mini-leg { display: flex; gap: 12px; font-size: 10.5px; color: var(--muted); margin: -4px 0 8px; }
+.mini-leg i { display: inline-block; width: 16px; height: 0; border-top: 2px solid; vertical-align: middle; margin-right: 4px; }
+.mini-leg i.tr { border-top-style: dashed; }
 .familia-cab h2 { font-size: 26px; }
 .familia-cab .pill { font-size: 11px; }
 
@@ -191,7 +201,8 @@ button { font-family: inherit; cursor: pointer; }
 .slide-capa h2 { color: #fff; font-size: 52px; line-height: 1.02; }
 .slide-capa p { color: rgba(255,255,255,.85); font-size: 18px; max-width: 760px; }
 .slide-capa .kicker { text-transform: uppercase; letter-spacing: .18em; font-size: 12px; font-weight: 700; opacity: .8; }
-.slide-capa img { height: 44px; align-self: flex-start; margin-bottom: 28px; }
+.slide-capa .logo-placa { align-self: flex-start; margin-bottom: 28px; background: #fff; border-radius: 14px; padding: 10px 16px; box-shadow: 0 4px 16px rgba(0,0,0,.18); }
+.slide-capa .logo-placa img { height: 40px; display: block; }
 .slide .kicker { text-transform: uppercase; letter-spacing: .16em; font-size: 12px; font-weight: 700; color: var(--fam, var(--accent)); }
 .slide h2.manchete { font-size: 34px; line-height: 1.12; margin: 6px 0 22px; max-width: 980px; }
 .slide h2.manchete em { font-style: normal; color: var(--fam, var(--accent)); }
@@ -246,6 +257,5 @@ button { font-family: inherit; cursor: pointer; }
   .capa { grid-template-columns: 1fr; }
   .capa-hero { padding: 36px 28px; }
   .capa-titulo { font-size: 48px; }
-  .grade-2 { grid-template-columns: 1fr; }
 }
 @media print { .sidebar, .topo, .apres-barra { display: none; } .app { margin: 0; } .slide { break-after: page; } }

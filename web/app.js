@@ -247,6 +247,7 @@ async function carregarAba() {
     const d = st.dados[chave];
     renderPeriodo(d.periodo, aba);
     ({ geral: renderGeral, produtos: renderProdutos, foco: renderFoco, apres: renderApres })[aba](d);
+    observarGrades();
   } catch (e) {
     if (e.name !== 'AbortError' && e.message !== 'login') { console.error(e); $('#periodo').innerHTML = `<span class="delta neg">Erro: ${esc(e.message)}</span>`; }
   } finally { $('#carregando').hidden = true; }
@@ -272,10 +273,26 @@ function grafico(id) {
   if (!el) return null;
   let g = st.graficos[id];
   if (g && g.getDom() !== el) { g.dispose(); g = null; }
-  if (!g) { g = echarts.init(el, null, { renderer: 'canvas' }); st.graficos[id] = g; }
+  if (!g) {
+    g = echarts.init(el, null, { renderer: 'canvas' }); st.graficos[id] = g;
+    new ResizeObserver(() => !g.isDisposed() && g.resize()).observe(el);
+  }
   return g;
 }
 addEventListener('resize', () => Object.values(st.graficos).forEach((g) => !g.isDisposed() && g.resize()));
+/** Cards e blocos ficam lado a lado só quando todos cabem inteiros; senão, um abaixo do outro. */
+const LARGURA_MIN = { cards: 235, 'grade-2': 460, 'grade-3': 300 };
+const roGrade = new ResizeObserver((ents) => ents.forEach((e) => ajustarGrade(e.target)));
+function ajustarGrade(el) {
+  const tipo = Object.keys(LARGURA_MIN).find((c) => el.classList.contains(c));
+  const n = [...el.children].filter((c) => !c.hidden).length;
+  const gap = parseFloat(getComputedStyle(el).columnGap) || 0;
+  el.style.setProperty('--n', Math.max(1, n));
+  el.classList.toggle('empilhado', n > 1 && (el.clientWidth - gap * (n - 1)) / n < LARGURA_MIN[tipo]);
+}
+function observarGrades(raiz = document) {
+  $$('.cards, .grade-2, .grade-3', raiz).forEach((el) => { ajustarGrade(el); roGrade.observe(el); });
+}
 function baseEixos() {
   const t = tok();
   return {
@@ -284,6 +301,11 @@ function baseEixos() {
     tooltip: { trigger: 'axis', backgroundColor: t.card, borderColor: t.line, textStyle: { color: t.ink, fontSize: 12 }, axisPointer: { type: 'line', lineStyle: { color: t.muted } } },
     legend: { top: 0, left: 0, textStyle: { color: t.ink2, fontSize: 12 }, itemWidth: 18, itemHeight: 3, icon: 'roundRect' },
   };
+}
+/** Legenda de gráfico de linhas: o ícone repete a cor e o traço (cheio/tracejado) da própria linha. */
+function legendaLinhas() {
+  const { icon, ...l } = baseEixos().legend; void icon;
+  return { ...l, itemWidth: 26, itemHeight: 10, itemStyle: { opacity: 0 }, lineStyle: { width: 2.5, opacity: 1 } };
 }
 function eixoValor(fmt) { const t = tok(); return { type: 'value', axisLabel: { color: t.muted, formatter: fmt }, splitLine: { lineStyle: { color: t.grid } } }; }
 function eixoCat(dados, fmt) { const t = tok(); return { type: 'category', data: dados, axisLabel: { color: t.muted, formatter: fmt, hideOverlap: true }, axisLine: { lineStyle: { color: t.line } }, axisTick: { show: false } }; }
@@ -335,12 +357,15 @@ function graficoSerie(id, datas, s, { moeda = false, nomes = {}, cor } = {}) {
       { name: nomes.atual || 'Realizado', type: 'line', data: series.atual, symbol: 'none', lineStyle: { width: 2, color: c }, itemStyle: { color: c } },
       { name: nomes.prev || 'Projeção', type: 'line', data: prev, symbol: 'none', lineStyle: { width: 2, color: c, type: [6, 4] }, itemStyle: { color: c } },
     ],
-    legend: { ...baseEixos().legend, data: [nomes.atual || 'Realizado', nomes.prev || 'Projeção', ...(temBanda ? ['Faixa 80%'] : []), nomes.ano1 || 'Ano −1'] },
+    legend: { ...legendaLinhas(), data: [
+      { name: nomes.atual || 'Realizado' }, { name: nomes.prev || 'Projeção' },
+      ...(temBanda ? [{ name: 'Faixa 80%', icon: 'roundRect', itemStyle: { color: c, opacity: 0.3 } }] : []),
+      { name: nomes.ano1 || 'Ano −1' }] },
   }, true);
   return semanal;
 }
 
-function sparkline(ev, futuras, w = 120, h = 30) {
+function sparkline(ev, futuras, w = 120, h = 30, cor) {
   const tot = ev.real.map((v, i) => (v || 0) + (ev.prev[i] || 0));
   const a1 = ev.ano1;
   const max = Math.max(1, ...tot, ...a1.map((v) => v || 0));
@@ -353,8 +378,9 @@ function sparkline(ev, futuras, w = 120, h = 30) {
   const ultPassada = pf === -1 ? n - 1 : Math.max(0, pf - 1);
   let svg = `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true">`;
   svg += `<path d="${path(a1, 0, n - 1)}" fill="none" stroke="${t.muted}" stroke-width="1.2" opacity=".8"/>`;
-  if (pf !== 0) svg += `<path d="${path(tot, 0, ultPassada)}" fill="none" stroke="${t.s1}" stroke-width="2" stroke-linecap="round"/>`;
-  if (pf !== -1) svg += `<path d="${path(tot, ultPassada, n - 1)}" fill="none" stroke="${t.s1}" stroke-width="2" stroke-dasharray="3 2"/>`;
+  const c = cor || t.s1;
+  if (pf !== 0) svg += `<path d="${path(tot, 0, ultPassada)}" fill="none" stroke="${c}" stroke-width="2" stroke-linecap="round"/>`;
+  if (pf !== -1) svg += `<path d="${path(tot, ultPassada, n - 1)}" fill="none" stroke="${c}" stroke-width="2" stroke-dasharray="3 2"/>`;
   return svg + '</svg>';
 }
 
@@ -392,7 +418,7 @@ function renderGeral(d) {
       return `<b>${esc(nomeMarca(m.marca))}</b><br>Projeção: <b>${brl(m.fat_proj)}</b><br>Ano −1: ${brl(m.fat_ano1)}<br>Crescimento: ${pct(m.cresc)}`;
     } },
     series: [
-      { name: 'Projeção', type: 'bar', barWidth: 12, barGap: '30%', data: ms.map((m) => ({ value: m.fat_proj, itemStyle: { color: corMarca(m.marca), borderRadius: [0, 4, 4, 0] } })),
+      { name: 'Projeção', type: 'bar', barWidth: 12, barGap: '30%', data: ms.map((m) => m.fat_proj), itemStyle: { color: t.s1, borderRadius: [0, 4, 4, 0] },
         label: { show: true, position: 'right', color: t.ink2, fontSize: 11, formatter: (p) => pct(ms[p.dataIndex].cresc) } },
       { name: 'Ano −1', type: 'bar', barWidth: 12, data: ms.map((m) => m.fat_ano1), itemStyle: { color: t.muted, opacity: .45, borderRadius: [0, 4, 4, 0] } },
     ],
@@ -435,7 +461,7 @@ function insightsGerais(d) {
   const ins = d.insights;
   if (ins.maior_volume_adicional.length) {
     const p = ins.maior_volume_adicional[0];
-    add('🍺', 'Produto com maior volume adicional', `<b>${esc(p.produto)}</b>: +${int(p.qtd_adic)} unidades projetadas (${pct(p.cresc_qtd)}), chegando a ${int(p.qtd_proj)} no período.`);
+    add('🍺', 'Produto com maior volume adicional', `<b>${esc(p.produto)}</b>: +${int(p.qtd_adic)} unidades projetadas (${pct(p.cresc_qtd)}), chegando a ${int(p.qtd_proj)} no período. ${primeira(p.primeira_venda)}`);
   }
   return out.join('');
 }
@@ -453,12 +479,20 @@ function tabela(el, linhas, cols, ordInicial, desc = true) {
 }
 
 // ------------------------------------------------------------------ PRODUTOS
-function listaIns(titulo, sub, itens, campo, futuras) {
+/** Data da primeira venda (nas lojas do recorte); a base começa em 01/01/2025. */
+function primeira(d) {
+  if (!d) return '';
+  const inicio = st.meta && d === st.meta.data_min;
+  return `<span class="primeira" title="Primeira venda nas lojas do recorte${inicio ? '. A base de dados começa em 01/01/2025: pode vender desde antes' : ''}">1ª venda ${dBR(d)}${inicio ? ' (início da base)' : ''}</span>`;
+}
+const miniLeg = (cor) => `<div class="mini-leg"><span><i style="border-color:${cor}"></i>realizado</span><span><i class="tr" style="border-color:${cor}"></i>projeção</span><span><i style="border-color:${tok().muted}"></i>ano −1</span></div>`;
+function listaIns(titulo, sub, itens, campo, futuras, cor) {
+  const c = cor || tok().s1;
   if (!itens.length) return `<div class="card lista-ins"><h2>${titulo}</h2><div class="sub">${sub}</div><p class="muted">Sem dados no recorte.</p></div>`;
-  return `<div class="card lista-ins"><h2>${titulo}</h2><div class="sub">${sub}</div>${itens.map((p) => `
+  return `<div class="card lista-ins"><h2>${titulo}</h2><div class="sub">${sub}</div>${miniLeg(c)}${itens.map((p) => `
     <div class="li-prod"><div class="li-nome" title="${esc(p.produto)}">${esc(p.produto)}</div>
       <div class="li-val">${campo(p)}</div>
-      <div class="li-det">${sparkline(p.ev, futuras, 130, 26)}<span>${int(p.qtd_ano1)} → ${int(p.qtd_proj)} un.</span></div></div>`).join('')}</div>`;
+      <div class="li-det">${sparkline(p.ev, futuras, 130, 26, c)}<span>${int(p.qtd_ano1)} → ${int(p.qtd_proj)} un. ${primeira(p.primeira_venda)}</span></div></div>`).join('')}</div>`;
 }
 function renderProdutos(d) {
   const tp = d.produtos.total, fut = d.produtos.semana_futura;
@@ -476,7 +510,7 @@ function renderProdutos(d) {
     listaIns('📦 Volume adicional projetado', 'maiores ganhos de unidades vs ano −1', ins.maior_volume_adicional, (p) => `<span class="delta pos">+${int(p.qtd_adic)} un.</span>${delta(p.cresc_qtd)}`, fut)
     + listaIns('🚀 Maior crescimento (%)', 'produtos com ao menos 30 un. no ano −1', ins.maior_crescimento, (p) => `${delta(p.cresc_qtd)}<span class="muted">${p.qtd_adic >= 0 ? '+' : ''}${int(p.qtd_adic)} un.</span>`, fut)
     + listaIns('⚠️ Atenção: queda projetada', 'maiores perdas de unidades vs ano −1', ins.maior_queda, (p) => `<span class="delta neg">${int(p.qtd_adic)} un.</span>${delta(p.cresc_qtd)}`, fut);
-  st._prodLinhas = d.produtos.linhas; st._prodFut = fut;
+  st._prodLinhas = d.produtos.linhas; st._prodFut = fut; st._sparkCor = null;
   desenharTabelaProd();
 }
 const colsProd = () => [
@@ -485,7 +519,8 @@ const colsProd = () => [
   { k: 'qtd_proj', t: 'Proj. qtd', f: (v) => `<b>${int(v)}</b>` }, { k: 'valor_proj', t: 'Proj. valor', f: (v) => `<b>${brl(v)}</b>` },
   { k: 'qtd_ano1', t: 'Qtd ano −1', f: int }, { k: 'qtd_adic', t: 'Vol. adicional', f: (v) => v == null ? '—' : (v >= 0 ? '+' : '') + int(v) },
   { k: 'cresc_qtd', t: 'Cresc. %', f: (v) => (v == null ? '<span class="muted">novo</span>' : delta(v)) },
-  { k: '_ev', t: 'Evolução esperada', f: (v, r) => sparkline(r.ev, st._prodFut) },
+  { k: 'primeira_venda', t: '1ª venda', f: (v) => (v ? dBR(v) : '—') },
+  { k: '_ev', t: 'Evolução esperada', f: (v, r) => sparkline(r.ev, st._prodFut, 120, 30, st._sparkCor) },
 ];
 function desenharTabelaProd() {
   const q = $('#buscaProd').value.trim().toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
@@ -495,7 +530,7 @@ function desenharTabelaProd() {
 
 function csv() {
   const ls = st._prodLinhas || [];
-  const cab = ['produto', 'formato', 'qtd', 'valor', 'qtd_proj', 'valor_proj', 'qtd_ano1', 'valor_ano1', 'qtd_adic', 'valor_adic', 'cresc_qtd', 'cresc_valor'];
+  const cab = ['produto', 'formato', 'primeira_venda', 'qtd', 'valor', 'qtd_proj', 'valor_proj', 'qtd_ano1', 'valor_ano1', 'qtd_adic', 'valor_adic', 'cresc_qtd', 'cresc_valor'];
   const txt = [cab.join(';'), ...ls.map((l) => cab.map((c) => typeof l[c] === 'number' ? String(l[c]).replace('.', ',') : '"' + String(l[c] ?? '').replace(/"/g, '""') + '"').join(';'))].join('\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob(['﻿' + txt], { type: 'text/csv;charset=utf-8' }));
@@ -508,34 +543,59 @@ function renderFoco(d) {
   const el = $('#focoConteudo');
   el.innerHTML = d.familias.map((f) => {
     const t = f.total, k = f.chave;
+    const fut = f.semana_futura;
     return `<div class="familia fam-${k.toLowerCase()}">
-      <div class="familia-cab"><h2>${f.nome}</h2><span class="pill">${int(t.n_produtos)} produtos</span><span class="muted">todos os itens com "${f.nome.toUpperCase()}" na descrição</span></div>
+      <div class="familia-cab"><span class="fam-selo">${f.nome}</span>
+        <span class="pill">${int(t.n_itens)} itens padronizados</span><span class="pill">${int(t.n_produtos)} produtos do PDV</span>${primeira(t.primeira_venda)}
+        <span class="fam-desc">Quantidades pelo de-para: baldes desmembrados (balde de 4 × 600 ml = 4 unidades de 600 ml; balde de long neck soma em long neck) e, nos combos com comida, só a parte da bebida entra no valor.</span></div>
       <div class="cards">
-        ${cardSimples('Quantidade projetada', compacto(t.qtd_proj), `Atual ${int(t.qtd)} · Ano −1 ${int(t.qtd_ano1)}`, t.cresc_qtd)}
+        ${cardSimples('Quantidade projetada', compacto(t.qtd_proj) + ' un.', `Atual ${int(t.qtd)} · Ano −1 ${int(t.qtd_ano1)}`, t.cresc_qtd)}
         ${cardSimples('Valor projetado', compacto(t.valor_proj, true), `Atual ${brl(t.valor)} · Ano −1 ${brl(t.valor_ano1)}`, t.cresc_valor)}
         ${cardSimples('Volume adicional projetado', (t.qtd_adic >= 0 ? '+' : '') + int(t.qtd_adic) + ' un.', `${t.valor_adic >= 0 ? '+' : ''}${brl(t.valor_adic)} em valor vs ano −1`, null)}
+        ${cardSimples('Preço médio projetado', brl2(t.qtd_proj ? t.valor_proj / t.qtd_proj : null), `Ano −1 ${brl2(t.qtd_ano1 ? t.valor_ano1 / t.qtd_ano1 : null)} por unidade`, t.qtd_ano1 && t.qtd_proj ? ((t.valor_proj / t.qtd_proj) / (t.valor_ano1 / t.qtd_ano1) - 1) * 100 : null)}
       </div>
       <div class="grade-2">
-        <div class="card bloco"><h2>Evolução semanal: realizado, projeção e ano −1</h2><div class="grafico" id="gFam${k}" style="height:300px"></div></div>
-        <div class="card bloco"><h2>Por formato: projeção × ano −1 (unidades)</h2><div class="grafico" id="gFmt${k}" style="height:300px"></div></div>
+        <div class="card bloco"><h2>Evolução semanal: realizado, projeção e ano −1 (unidades)</h2><div class="grafico" id="gFam${k}" style="height:300px"></div></div>
+        <div class="card bloco"><h2>Por item: projeção × ano −1 (unidades)</h2><div class="grafico" id="gFmt${k}" style="height:300px"></div></div>
       </div>
+      <div class="card bloco"><h2>Itens por marca (de-para)</h2>
+        <div class="sub muted" style="font-size:11px;margin:-6px 0 8px">Cada linha soma os produtos do PDV daquela marca que viram o mesmo item. Passe o mouse em "produtos" para ver quais.</div>
+        ${miniLeg(corFam(k))}
+        <div class="tabela-wrap altura-600"><table class="tabela" id="tIm${k}"></table></div></div>
       <div class="grade-3">
-        ${listaIns('📦 Volume adicional', 'maiores ganhos de unidades', f.insights.maior_volume_adicional, (p) => `<span class="delta pos">+${int(p.qtd_adic)} un.</span>${delta(p.cresc_qtd)}`, f.semana_futura)}
-        ${listaIns('🚀 Maior crescimento', 'mín. 20 un. no ano −1', f.insights.maior_crescimento, (p) => `${delta(p.cresc_qtd)}<span class="muted">${p.qtd_adic >= 0 ? '+' : ''}${int(p.qtd_adic)} un.</span>`, f.semana_futura)}
-        ${listaIns('⚠️ Queda projetada', 'maiores perdas de unidades', f.insights.maior_queda, (p) => `<span class="delta neg">${int(p.qtd_adic)} un.</span>${delta(p.cresc_qtd)}`, f.semana_futura)}
+        ${listaIns('📦 Volume adicional', 'item × marca com maior ganho de unidades', f.insights.maior_volume_adicional, (p) => `<span class="delta pos">+${int(p.qtd_adic)} un.</span>${delta(p.cresc_qtd)}`, fut, corFam(k))}
+        ${listaIns('🚀 Maior crescimento', 'mín. 50 un. no ano −1', f.insights.maior_crescimento, (p) => `${delta(p.cresc_qtd)}<span class="muted">${p.qtd_adic >= 0 ? '+' : ''}${int(p.qtd_adic)} un.</span>`, fut, corFam(k))}
+        ${listaIns('⚠️ Queda projetada', 'item × marca com maior perda de unidades', f.insights.maior_queda, (p) => `<span class="delta neg">${int(p.qtd_adic)} un.</span>${delta(p.cresc_qtd)}`, fut, corFam(k))}
       </div>
       <div class="grade-2">
-        <div class="card bloco"><h2>Produtos ${f.nome}</h2><div class="tabela-wrap altura-300"><table class="tabela" id="tFam${k}"></table></div></div>
-        <div class="card bloco"><h2>Lojas ${f.nome}</h2><div class="tabela-wrap altura-300"><table class="tabela" id="tLoj${k}"></table></div></div>
+        <div class="card bloco"><h2>Produtos do PDV · ${f.nome}</h2><div class="tabela-wrap altura-300"><table class="tabela" id="tFam${k}"></table></div>
+          <p class="nota">Quantidade como vem do PDV (1 balde = 1). A coluna "Item" mostra para onde o produto vai no de-para e quantas unidades cada venda vale.</p></div>
+        <div class="card bloco"><h2>Lojas · ${f.nome}</h2><div class="tabela-wrap altura-300"><table class="tabela" id="tLoj${k}"></table></div>
+          <p class="nota">Unidades pelo de-para (baldes desmembrados).</p></div>
       </div>
     </div>`;
   }).join('');
   for (const f of d.familias) {
     const k = f.chave, cor = corFam(k);
     graficoSemanal('gFam' + k, f, cor);
-    graficoFormato('gFmt' + k, f.formatos, cor);
-    st._prodFut = f.semana_futura;
-    tabela($('#tFam' + k), f.produtos, colsProd().filter((c) => !['valor'].includes(c.k)), 'qtd_proj');
+    graficoItens('gFmt' + k, f.itens, cor);
+    st._prodFut = f.semana_futura; st._sparkCor = cor;
+    tabela($('#tIm' + k), f.itens_marca, [
+      { k: 'marca', t: 'Marca', esq: true, f: (v) => `<span class="marca-ponto" style="background:${corMarca(v)}"></span>${esc(nomeMarca(v))}` },
+      { k: 'item', t: 'Item', esq: true, cls: 'nome' },
+      { k: 'n_produtos', t: 'Produtos', f: (v, r) => `<span title="${esc(r.produtos.join('\n'))}" style="border-bottom:1px dotted var(--muted);cursor:help">${int(v)}</span>` },
+      { k: 'qtd', t: 'Atual', f: int }, { k: 'qtd_proj', t: 'Proj. qtd', f: (v) => `<b>${int(v)}</b>` },
+      { k: 'valor_proj', t: 'Proj. valor', f: (v) => `<b>${brl(v)}</b>` }, { k: 'qtd_ano1', t: 'Qtd ano −1', f: int },
+      { k: 'qtd_adic', t: 'Vol. adicional', f: (v) => v == null ? '—' : (v >= 0 ? '+' : '') + int(v) },
+      { k: 'cresc_qtd', t: 'Cresc. %', f: (v) => (v == null ? '<span class="muted">novo</span>' : delta(v)) },
+      { k: 'preco_medio', t: 'Preço médio', f: brl2 },
+      { k: 'primeira_venda', t: '1ª venda', f: (v) => (v ? dBR(v) : '—') },
+      { k: '_ev', t: 'Evolução esperada', f: (v, r) => sparkline(r.ev, f.semana_futura, 120, 30, cor) },
+    ], 'qtd_proj');
+    const cols = colsProd().filter((c) => c.k !== 'valor');
+    cols.splice(1, 0, { k: 'item', t: 'Item (de-para)', esq: true, f: (v) => `<span class="tag-fmt">${esc(v)}</span>` });
+    cols[0] = { ...cols[0], f: (v) => esc(v) };
+    tabela($('#tFam' + k), f.produtos, cols, 'qtd_proj');
     tabela($('#tLoj' + k), f.lojas, [
       { k: 'loja', t: 'Loja', esq: true, f: (v, r) => `<span class="marca-ponto" style="background:${corMarca(r.marca)}"></span>${esc(v)}` },
       { k: 'qtd', t: 'Atual', f: int }, { k: 'qtd_proj', t: 'Projeção', f: (v) => `<b>${int(v)}</b>` }, { k: 'qtd_ano1', t: 'Ano −1', f: int },
@@ -544,7 +604,7 @@ function renderFoco(d) {
   }
 }
 function cardSimples(nome, valor, sub, cresc) {
-  return `<div class="card kpi"><div class="kpi-nome">${nome}</div><div class="kpi-proj">${valor}</div><div class="kpi-faixa">${sub}</div>${cresc !== null ? `<div class="kpi-rodape">vs ano −1 ${delta(cresc)}</div>` : ''}</div>`;
+  return `<div class="card kpi fam-kpi"><div class="kpi-nome">${nome}</div><div class="kpi-proj">${valor}</div><div class="kpi-faixa">${sub}</div>${cresc !== null ? `<div class="kpi-rodape">vs ano −1 ${delta(cresc)}</div>` : ''}</div>`;
 }
 function graficoSemanal(id, f, cor) {
   const ev = f.evolucao, n = ev.real.length;
@@ -557,13 +617,13 @@ function graficoSemanal(id, f, cor) {
   graficoSerie(id, f.semanas, { atual: at, prev: prevS, ano1: ev.ano1 }, { cor, nomes: { atual: 'Realizado (un.)', prev: 'Projeção (un.)', ano1: 'Ano −1 (un.)' } });
   void n;
 }
-function graficoFormato(id, fmts, cor) {
+function graficoItens(id, fmts, cor) {
   const g = grafico(id); if (!g) return;
   const t = tok();
   g.setOption({
     ...baseEixos(), grid: { left: 8, right: 64, top: 30, bottom: 8, containLabel: true },
-    xAxis: eixoValor((v) => compacto(v)), yAxis: { ...eixoCat(fmts.map((x) => x.formato)), inverse: true },
-    tooltip: { ...baseEixos().tooltip, axisPointer: { type: 'shadow' }, formatter: (ps) => { const x = fmts[ps[0].dataIndex]; return `<b>${esc(x.formato)}</b> (${x.produtos} itens)<br>Projeção: <b>${int(x.qtd_proj)}</b> un.<br>Ano −1: ${int(x.qtd_ano1)} un.<br>Adicional: ${x.adic >= 0 ? '+' : ''}${int(x.adic)} · ${pct(x.cresc_qtd)}`; } },
+    xAxis: eixoValor((v) => compacto(v)), yAxis: { ...eixoCat(fmts.map((x) => x.item)), inverse: true },
+    tooltip: { ...baseEixos().tooltip, axisPointer: { type: 'shadow' }, formatter: (ps) => { const x = fmts[ps[0].dataIndex]; return `<b>${esc(x.item)}</b> (${x.n_produtos} produtos do PDV · ${x.marcas.map(nomeMarca).join(', ')})<br>Projeção: <b>${int(x.qtd_proj)}</b> un.<br>Ano −1: ${int(x.qtd_ano1)} un.<br>Adicional: ${x.adic >= 0 ? '+' : ''}${int(x.adic)} · ${pct(x.cresc_qtd)}<br>Valor proj.: ${brl(x.valor_proj)}<br>1ª venda: ${dBR(x.primeira_venda)}`; } },
     series: [
       { name: 'Projeção', type: 'bar', barWidth: 12, data: fmts.map((x) => x.qtd_proj), itemStyle: { color: cor, borderRadius: [0, 4, 4, 0] },
         label: { show: true, position: 'right', fontSize: 11, color: t.ink2, formatter: (p) => pct(fmts[p.dataIndex].cresc_qtd) } },
@@ -576,17 +636,17 @@ function graficoFormato(id, fmts, cor) {
 // ------------------------------------------------------------------ APRESENTAÇÃO
 function narrativa(f, p) {
   const t = f.total, b = [];
-  const fm = f.formatos.filter((x) => x.qtd_proj > 0);
+  const fm = f.itens.filter((x) => x.qtd_proj > 0);
   const totQ = fm.reduce((a, x) => a + x.qtd_proj, 0) || 1;
-  if (fm.length) b.push(`<b>${esc(fm[0].formato)}</b> concentra <b>${N0.format(fm[0].qtd_proj / totQ * 100)}%</b> do volume projetado de ${f.nome}${fm[0].cresc_qtd != null ? ` e varia <b>${pct(fm[0].cresc_qtd)}</b> sobre o ano anterior` : ''}.`);
+  if (fm.length) b.push(`<b>${esc(fm[0].item)}</b> concentra <b>${N0.format(fm[0].qtd_proj / totQ * 100)}%</b> do volume projetado de ${f.nome}${fm[0].cresc_qtd != null ? ` e varia <b>${pct(fm[0].cresc_qtd)}</b> sobre o ano anterior` : ''}.`);
   const crescFmt = fm.filter((x) => x.cresc_qtd != null && x.qtd_ano1 > 50).sort((a, c) => c.cresc_qtd - a.cresc_qtd);
-  if (crescFmt.length > 1) b.push(`Formato que mais cresce: <b>${esc(crescFmt[0].formato)}</b> (${pct(crescFmt[0].cresc_qtd)}); o mais fraco é <b>${esc(crescFmt[crescFmt.length - 1].formato)}</b> (${pct(crescFmt[crescFmt.length - 1].cresc_qtd)}).`);
+  if (crescFmt.length > 1) b.push(`Item que mais cresce: <b>${esc(crescFmt[0].item)}</b> (${pct(crescFmt[0].cresc_qtd)}, vendido desde ${dBR(crescFmt[0].primeira_venda)}); o mais fraco é <b>${esc(crescFmt[crescFmt.length - 1].item)}</b> (${pct(crescFmt[crescFmt.length - 1].cresc_qtd)}).`);
   const va = f.insights.maior_volume_adicional[0];
-  if (va) b.push(`Maior volume adicional: <b>${esc(va.produto)}</b>, com <b>+${int(va.qtd_adic)} un.</b> (${pct(va.cresc_qtd)}), indo de ${int(va.qtd_ano1)} para ${int(va.qtd_proj)} unidades.`);
+  if (va) b.push(`Maior volume adicional: <b>${esc(va.produto)}</b>, com <b>+${int(va.qtd_adic)} un.</b> (${pct(va.cresc_qtd)}), indo de ${int(va.qtd_ano1)} para ${int(va.qtd_proj)} unidades (1ª venda em ${dBR(va.primeira_venda)}).`);
   const mc = f.insights.maior_crescimento[0];
   if (mc && (!va || mc.produto !== va.produto)) b.push(`Maior crescimento percentual: <b>${esc(mc.produto)}</b> (${pct(mc.cresc_qtd)}).`);
   const nv = f.insights.novos[0];
-  if (nv) b.push(`Item sem venda no ano −1 que entra forte: <b>${esc(nv.produto)}</b> (${int(nv.qtd_proj)} un. projetadas).`);
+  if (nv) b.push(`Item sem venda no ano −1 que entra forte: <b>${esc(nv.produto)}</b>, vendido desde ${dBR(nv.primeira_venda)} (${int(nv.qtd_proj)} un. projetadas).`);
   const ms = f.marcas.filter((m) => m.qtd_proj > 0);
   if (ms.length > 1) {
     const lider = ms[0], cres = ms.filter((m) => m.cresc != null && m.qtd_ano1 > 50).sort((a, c) => c.cresc - a.cresc)[0];
@@ -603,8 +663,9 @@ function renderApres(d) {
   const p = d.periodo, el = $('#apresConteudo');
   const marcas = st.f.marcas.length ? st.f.marcas.map(nomeMarca).join(' · ') : 'Todas as marcas do grupo';
   const est = (st.atalhos || []).find((a) => a.de === p.de && a.ate === p.ate);
-  const logo = T[marcaAtual()].logo.dark;
-  let html = `<section class="slide slide-capa"><img src="${logo}" alt="">
+  // logo sobre placa branca: a versão para fundo claro fica legível em qualquer cor de capa
+  const logo = T[marcaAtual()].logo.light;
+  let html = `<section class="slide slide-capa"><div class="logo-placa"><img src="${logo}" alt="${esc(T[marcaAtual()].nome)}"></div>
     <div class="kicker">Apresentação · ${esc(marcas)}</div>
     <h2>Amstel &amp; Praya<br>${est ? esc(est.nome) : dBR(p.de) + ' a ' + dBR(p.ate)}</h2>
     <p>O que já vendemos, o que o modelo projeta até o fim do período e como isso se compara ao ano anterior${p.tem_ano1 ? ` (${dBR(p.ano1_de)} a ${dBR(p.ano1_ate)})` : ''}. ${p.dias_projetados ? `${p.dias_projetados} dos ${p.dias} dias do período são projeção.` : 'Período encerrado: números realizados.'}</p></section>`;
@@ -628,7 +689,7 @@ function renderApres(d) {
   html += `<section class="slide"><div class="kicker">Comparativo</div><h2 class="manchete">Amstel × Praya por marca</h2>
     <div class="slide-grade"><div class="grafico" id="gAprMarcas" style="height:340px"></div>
     <div class="grafico" id="gAprFmt" style="height:340px"></div></div>
-    <p class="nota">Projeção = realizado até ${dBR(st.meta.data_corte)} + previsão Prophet até ${dBR(p.ate)}. Unidades conforme a descrição de cada item no PDV (um balde ou combo conta como 1 unidade).</p></section>`;
+    <p class="nota">Projeção = realizado até ${dBR(st.meta.data_corte)} + previsão Prophet até ${dBR(p.ate)}. Unidades pelo de-para Amstel/Praya: baldes desmembrados (balde de 600 ml soma em 600 ml, de long neck em long neck) e, nos combos com comida, só a bebida entra no valor.</p></section>`;
   el.innerHTML = html;
   for (const f of d.familias) graficoSemanal('gApr' + f.chave, f, corFam(f.chave));
   // comparativo por marca
@@ -642,14 +703,14 @@ function renderApres(d) {
       data: marcasTodas.map((m) => (f.marcas.find((x) => x.marca === m) || {}).qtd_proj || 0) })),
     legend: { ...baseEixos().legend, itemHeight: 8 },
   }, true);
-  const fmts = [...new Set(d.familias.flatMap((f) => f.formatos.map((x) => x.formato)))];
+  const fmts = [...new Set(d.familias.flatMap((f) => f.itens.map((x) => x.item)))];
   const g2 = grafico('gAprFmt');
   g2.setOption({
     ...baseEixos(), grid: { left: 8, right: 16, top: 34, bottom: 8, containLabel: true },
     xAxis: eixoCat(fmts), yAxis: eixoValor((v) => compacto(v)),
     tooltip: { ...baseEixos().tooltip, axisPointer: { type: 'shadow' } },
-    series: d.familias.map((f) => ({ name: f.nome + ' por formato', type: 'bar', barWidth: 16, itemStyle: { color: corFam(f.chave), borderRadius: [4, 4, 0, 0] },
-      data: fmts.map((x) => (f.formatos.find((y) => y.formato === x) || {}).qtd_proj || 0) })),
+    series: d.familias.map((f) => ({ name: f.nome + ' por item', type: 'bar', barWidth: 16, itemStyle: { color: corFam(f.chave), borderRadius: [4, 4, 0, 0] },
+      data: fmts.map((x) => (f.itens.find((y) => y.item === x) || {}).qtd_proj || 0) })),
     legend: { ...baseEixos().legend, itemHeight: 8 },
   }, true);
   void t;

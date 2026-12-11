@@ -32,6 +32,8 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+import depara
+
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB_DIR = os.path.join(ROOT, "web")
 DATA_DIR = os.path.join(ROOT, "data")
@@ -213,9 +215,37 @@ def _carregar():
             fam[key] = np.array([bool(d["re"].search(n)) for n in nomes])
         fmt = np.array([formato(n) for n in nomes], dtype=object)
 
+        # de-para Amstel/Praya por (produto, marca): item padronizado, unidades por venda, parte do valor
+        M = len(marcas)
+        dp_item = np.full((P, M), -1, dtype=np.int16)
+        dp_u = np.zeros((P, M), dtype=np.float64)
+        dp_fv = np.zeros((P, M), dtype=np.float64)
+        pares, preco = depara.pares_dos_dados(meta, p)
+        linhas = {(l["marca"], l["produto"]): l for l in depara.regras(pares, preco)}
+        linhas.update(depara.ler_csv())
+        idx_prod = {n: i for i, n in enumerate(nomes)}
+        for (mk, prod), l in linhas.items():
+            if prod in idx_prod and mk in marcas and depara.familia(prod):
+                i, j = idx_prod[prod], marcas.index(mk)
+                dp_item[i, j] = depara.ITENS.index(l["item"])
+                dp_u[i, j] = float(l["unidades"])
+                dp_fv[i, j] = float(l["fator_valor"])
+        # produto vendido numa marca sem linha no de-para (não deveria acontecer): regra direta
+        for key in FAMILIAS:
+            for i in np.where(fam[key])[0]:
+                for j in range(M):
+                    if dp_item[i, j] < 0:
+                        dp_item[i, j] = depara.ITENS.index(depara.item(nomes[i], marcas[j]))
+                        dp_u[i, j] = depara.unidades(nomes[i]) or 1
+                        dp_fv[i, j] = 1.0
+        # primeiro dia de venda de cada produto em cada loja (32767 = nunca)
+        prim = np.full((P, L), 32767, dtype=np.int16)
+        np.minimum.at(prim, (p["prod"], p["loja"]), p["dia"].astype(np.int16))
+
         _DB.update(meta=meta, L=L, P=P, nd=nd, corte=corte, H=f["kpi"].shape[2], marcas=marcas,
                    loja_marca=loja_marca, kpi=kpi, cv=c, cv_key=cv_key, cnt_tot=cnt_tot, val_tot=val_tot,
-                   p=p, prev=f, pm=pm, v365=v365, fam=fam, fmt=fmt, nomes=np.array(nomes, dtype=object))
+                   p=p, prev=f, pm=pm, v365=v365, fam=fam, fmt=fmt, nomes=np.array(nomes, dtype=object),
+                   dp_item=dp_item, dp_u=dp_u, dp_fv=dp_fv, prim=prim)
         return _DB
 
 
@@ -512,6 +542,15 @@ def _semanas(a, b):
     return nw, [dstr(a + 7 * w) for w in range(nw)]
 
 
+def _primeira(ctx: Ctx, ids):
+    """Data da primeira venda de cada produto `ids` nas lojas do recorte (None = sem venda)."""
+    ids = np.asarray(ids, dtype=np.int64)
+    if not len(ids) or not ctx.lojas.any():
+        return [None] * len(ids)
+    d = ctx.db["prim"][ids][:, ctx.lojas].min(1)
+    return [dstr(x) if x < 32767 else None for x in d]
+
+
 def _bloco_produtos(ctx: Ctx, ids_base=None, limite=400):
     """Tabela de produtos: realizado, projeção (fechamento do período), ano -1 e evolução semanal."""
     db = ctx.db
@@ -550,10 +589,11 @@ def _bloco_produtos(ctx: Ctx, ids_base=None, limite=400):
     s_prev = np.pad(dprev, ((0, 0), (0, pad))).reshape(len(ordem), nw, 7).sum(2) if len(ordem) else np.zeros((0, nw))
     semana_fut = [(a + 7 * w + 6) > ctx.corte for w in range(nw)]
 
+    prim = _primeira(ctx, ordem)
     linhas = []
     for j, i in enumerate(ordem):
         linhas.append({
-            "produto": db["nomes"][i], "formato": db["fmt"][i],
+            "produto": db["nomes"][i], "formato": db["fmt"][i], "primeira_venda": prim[j],
             "qtd": _r(q_at[i], 1), "valor": _r(v_at[i]),
             "qtd_proj": _r(q_pj[i], 1), "valor_proj": _r(v_pj[i]),
             "qtd_ano1": _r(q_a1[i], 1), "valor_ano1": _r(v_a1[i]),
@@ -579,8 +619,8 @@ def _insights_produtos(tab, n=6, min_ano1=30):
     alta = sorted([l for l in comp if l["cresc_qtd"] is not None], key=lambda l: -l["cresc_qtd"])[:n]
     novos = sorted([l for l in tab["linhas"] if not l["qtd_ano1"] and (l["qtd_proj"] or 0) > 0],
                    key=lambda l: -(l["qtd_proj"] or 0))[:n]
-    resumo = lambda l: {k: l[k] for k in ("produto", "formato", "qtd_proj", "qtd_ano1", "qtd_adic", "cresc_qtd",
-                                         "valor_proj", "valor_adic", "cresc_valor", "ev")}
+    resumo = lambda l: {k: l.get(k) for k in ("produto", "formato", "qtd_proj", "qtd_ano1", "qtd_adic", "cresc_qtd",
+                                             "valor_proj", "valor_adic", "cresc_valor", "ev", "primeira_venda")}
     return {"maior_volume_adicional": [resumo(l) for l in ganho], "maior_crescimento": [resumo(l) for l in alta],
             "maior_queda": [resumo(l) for l in perda], "novos": [resumo(l) for l in novos]}
 
@@ -598,82 +638,167 @@ def api_painel(f: Filtros):
 
 
 def _familia(ctx: Ctx, key: str):
+    """Amstel / Praya pelo de-para: itens padronizados (600 ml, long neck, caneca...) por marca,
+    baldes desmembrados em unidades e só a parte da bebida no valor dos combos com comida."""
     db = ctx.db
+    p, f = db["p"], db["prev"]
+    marcas, ITENS = db["marcas"], depara.ITENS
+    M, I, L = len(marcas), len(depara.ITENS), db["L"]
+    G = M * I                                          # grupo = marca × item
     base = db["fam"][key].copy()
     if ctx.prods is not None and (base & ctx.prods).any():
         base &= ctx.prods
+    # tabela dos produtos como vêm do PDV (detalhe)
     ids_ctx_prods, ctx.prods = ctx.prods, None
     tab = _bloco_produtos(ctx, ids_base=base, limite=200)
     ctx.prods = ids_ctx_prods
-    a, b = ctx.a, ctx.b
-    # série semanal da família
-    nw = len(tab["semanas"])
-    ev = {"real": np.zeros(nw), "prev": np.zeros(nw), "ano1": np.zeros(nw)}
-    for l in tab["linhas"]:
-        for k in ev:
-            ev[k] += np.array(l["ev"][k])
-    # por formato
-    fmts = {}
-    for l in tab["linhas"]:
-        g = fmts.setdefault(l["formato"], {"formato": l["formato"], "qtd_proj": 0, "qtd_ano1": 0, "valor_proj": 0,
-                                            "valor_ano1": 0, "qtd": 0, "produtos": 0})
-        g["qtd_proj"] += l["qtd_proj"] or 0
-        g["qtd_ano1"] += l["qtd_ano1"] or 0
-        g["valor_proj"] += l["valor_proj"] or 0
-        g["valor_ano1"] += l["valor_ano1"] or 0
-        g["qtd"] += l["qtd"] or 0
-        g["produtos"] += 1
-    for g in fmts.values():
-        g["cresc_qtd"] = _cresc(g["qtd_proj"], g["qtd_ano1"])
-        g["adic"] = g["qtd_proj"] - g["qtd_ano1"]
-    # por marca e por loja (quantidade projetada e ano -1)
-    p = db["p"]
-    sh_full = db["prev"]
-    por_loja = {}
-    for nome_q, lo_d, hi_d in (("real", a, b), ("ano1", a - ANO, b - ANO)):
-        lo, hi = max(lo_d, 0), min(hi_d, ctx.corte)
+    a, b, corte = ctx.a, ctx.b, ctx.corte
+    nw, semanas = _semanas(a, b)
+    gid = np.where(db["dp_item"] >= 0, np.arange(M)[None, :] * I + db["dp_item"], -1)    # (P, M)
+    lm = db["loja_marca"]
+
+    def realizado(lo_d, hi_d):
+        """Unidades e valor (de-para) por grupo, por grupo×semana e por loja."""
+        zq = (np.zeros(G), np.zeros(G), np.zeros((G, nw)), np.zeros(L), np.zeros(L))
+        lo, hi = max(lo_d, 0), min(hi_d, corte)
         if hi < lo:
-            continue
+            return zq
         m = (p["dia"] >= lo) & (p["dia"] <= hi) & ctx.lojas[p["loja"]] & base[p["prod"]]
-        q = np.bincount(p["loja"][m], weights=p["qtd"][m], minlength=db["L"])
-        v = np.bincount(p["loja"][m], weights=p["val"][m], minlength=db["L"])
-        por_loja[nome_q] = (q, v)
-    lo, hi = max(a, ctx.corte + 1), min(b, ctx.corte + db["H"])
-    qf = np.zeros(db["L"])
-    vf = np.zeros(db["L"])
+        pr, lj, mk = p["prod"][m], p["loja"][m], lm[p["loja"][m]]
+        g = gid[pr, mk]
+        ok = g >= 0
+        pr, lj, mk, g = pr[ok], lj[ok], mk[ok], g[ok]
+        q = p["qtd"][m][ok] * db["dp_u"][pr, mk]
+        v = p["val"][m][ok] * db["dp_fv"][pr, mk]
+        w = (p["dia"][m][ok] - lo_d) // 7
+        return (np.bincount(g, weights=q, minlength=G), np.bincount(g, weights=v, minlength=G),
+                np.bincount(g * nw + w, weights=q, minlength=G * nw).reshape(G, nw),
+                np.bincount(lj, weights=q, minlength=L), np.bincount(lj, weights=v, minlength=L))
+
+    q_at, v_at, s_at, ql_at, vl_at = realizado(a, b)
+    q_a1, v_a1, s_a1, ql_a1, vl_a1 = realizado(a - ANO, b - ANO)
+    # projeção: previsão diária do produto × participação da loja × unidades do de-para
+    q_pv, v_pv, s_pv, ql_pv, vl_pv = np.zeros(G), np.zeros(G), np.zeros((G, nw)), np.zeros(L), np.zeros(L)
+    lo, hi = max(a, corte + 1), min(b, corte + db["H"])
     if hi >= lo:
-        tot = sh_full["prod"][:, lo - ctx.corte - 1:hi - ctx.corte].sum(1).astype(np.float64)
-        ok = ctx.lojas[sh_full["par_loja"]] & base[sh_full["par_prod"]]
-        qp = tot[sh_full["par_prod"][ok]] * sh_full["par_share"][ok]
-        qf = np.bincount(sh_full["par_loja"][ok], weights=qp, minlength=db["L"])
-        vf = np.bincount(sh_full["par_loja"][ok], weights=qp * sh_full["par_preco"][ok], minlength=db["L"])
-    zero = (np.zeros(db["L"]), np.zeros(db["L"]))
-    qr, vr = por_loja.get("real", zero)
-    qa, va = por_loja.get("ano1", zero)
+        ok = ctx.lojas[f["par_loja"]] & base[f["par_prod"]]
+        pp, pl, sh, pc = f["par_prod"][ok], f["par_loja"][ok], f["par_share"][ok], f["par_preco"][ok]
+        mk = lm[pl]
+        g = gid[pp, mk]
+        k = g >= 0
+        pp, pl, sh, pc, mk, g = pp[k], pl[k], sh[k], pc[k], mk[k], g[k]
+        wq = sh * db["dp_u"][pp, mk]
+        wv = sh * pc * db["dp_fv"][pp, mk]
+        diario = f["prod"][pp, lo - corte - 1:hi - corte].astype(np.float64)        # (pares, dias)
+        tot = diario.sum(1)
+        q_pv = np.bincount(g, weights=tot * wq, minlength=G)
+        v_pv = np.bincount(g, weights=tot * wv, minlength=G)
+        ql_pv = np.bincount(pl, weights=tot * wq, minlength=L)
+        vl_pv = np.bincount(pl, weights=tot * wv, minlength=L)
+        dg = np.zeros((G, hi - lo + 1))
+        np.add.at(dg, g, diario * wq[:, None])
+        full = np.zeros((G, nw * 7))
+        full[:, lo - a:hi - a + 1] = dg
+        s_pv = full.reshape(G, nw, 7).sum(2)
+    q_pj, v_pj = q_at + q_pv, v_at + v_pv
+    semana_fut = [(a + 7 * w + 6) > corte for w in range(nw)]
+
+    # primeira venda de cada grupo nas lojas do recorte
+    prim_g = np.full(G, 32767, dtype=np.int32)
+    ids = np.where(base)[0]
+    sel = np.where(ctx.lojas)[0]
+    if len(ids) and len(sel):
+        sub = db["prim"][np.ix_(ids, sel)].astype(np.int32)                       # (prods, lojas)
+        gg = gid[ids][:, lm[sel]]                                                 # (prods, lojas)
+        v = (gg >= 0) & (sub < 32767)
+        np.minimum.at(prim_g, gg[v], sub[v])
+    # produtos (códigos do PDV) de cada grupo com venda no recorte ou no ano -1
+    nomes_idx = {n: i for i, n in enumerate(db["nomes"])}
+    prods_g = [[] for _ in range(G)]
+    for l in tab["linhas"]:
+        i = nomes_idx[l["produto"]]
+        for j in range(M):
+            if gid[i, j] >= 0 and (ctx.lojas & (lm == j)).any() and db["prim"][i, ctx.lojas & (lm == j)].min() < 32767:
+                prods_g[gid[i, j]].append(l["produto"])
+
+    def linha(qa, va, qp, vp, q1, v1, sa, sp, s1, prim):
+        return {"qtd": _r(qa, 0), "valor": _r(va), "qtd_proj": _r(qp, 0), "valor_proj": _r(vp),
+                "qtd_ano1": _r(q1, 0), "valor_ano1": _r(v1), "qtd_adic": _r(qp - q1, 0), "valor_adic": _r(vp - v1),
+                "cresc_qtd": _cresc(qp, q1), "cresc_valor": _cresc(vp, v1),
+                "preco_medio": _r(vp / qp) if qp else None,
+                "primeira_venda": dstr(prim) if prim < 32767 else None,
+                "ev": {"real": _lista(sa, 1), "prev": _lista(sp, 1), "ano1": _lista(s1, 1)}}
+
+    nome_marca = db["meta"]["marcas"]
+    itens_marca = []
+    for g in range(G):
+        if q_pj[g] == 0 and q_a1[g] == 0:
+            continue
+        mk, it = divmod(g, I)
+        r = linha(q_at[g], v_at[g], q_pj[g], v_pj[g], q_a1[g], v_a1[g], s_at[g], s_pv[g], s_a1[g], prim_g[g])
+        r.update(marca=marcas[mk], item=ITENS[it], produto=f"{ITENS[it]} · {nome_marca.get(marcas[mk], marcas[mk])}",
+                 produtos=sorted(set(prods_g[g])), n_produtos=len(set(prods_g[g])))
+        itens_marca.append(r)
+    itens = []
+    for it in range(I):
+        gs = [mk * I + it for mk in range(M)]
+        qp = q_pj[gs].sum()
+        if qp == 0 and q_a1[gs].sum() == 0:
+            continue
+        r = linha(q_at[gs].sum(), v_at[gs].sum(), qp, v_pj[gs].sum(), q_a1[gs].sum(), v_a1[gs].sum(),
+                  s_at[gs].sum(0), s_pv[gs].sum(0), s_a1[gs].sum(0), prim_g[gs].min())
+        r.update(item=ITENS[it], produto=ITENS[it],
+                 marcas=[marcas[mk] for mk in range(M) if q_pj[mk * I + it] > 0 or q_a1[mk * I + it] > 0],
+                 n_produtos=len({x for g in gs for x in prods_g[g]}))
+        itens.append(r)
+    itens.sort(key=lambda r: -(r["qtd_proj"] or 0))
+    itens_marca.sort(key=lambda r: (marcas.index(r["marca"]), ITENS.index(r["item"])))
+
+    # totais em unidades equivalentes (baldes desmembrados)
+    tot = {"qtd": _r(q_at.sum(), 0), "valor": _r(v_at.sum()), "qtd_proj": _r(q_pj.sum(), 0), "valor_proj": _r(v_pj.sum()),
+           "qtd_ano1": _r(q_a1.sum(), 0), "valor_ano1": _r(v_a1.sum()), "qtd_adic": _r(q_pj.sum() - q_a1.sum(), 0),
+           "valor_adic": _r(v_pj.sum() - v_a1.sum()), "cresc_qtd": _cresc(q_pj.sum(), q_a1.sum()),
+           "cresc_valor": _cresc(v_pj.sum(), v_a1.sum()), "n_produtos": tab["total"]["n_produtos"], "n_itens": len(itens),
+           "primeira_venda": dstr(prim_g.min()) if prim_g.min() < 32767 else None}
+
+    # produtos do PDV: item do de-para (por marca do recorte) e unidades por venda
+    for l in tab["linhas"]:
+        i = nomes_idx[l["produto"]]
+        vistos = []
+        for j in range(M):
+            if gid[i, j] >= 0 and (ctx.lojas & (lm == j)).any() and db["prim"][i, ctx.lojas & (lm == j)].min() < 32767:
+                d = (ITENS[db["dp_item"][i, j]], db["dp_u"][i, j])
+                if d not in vistos:
+                    vistos.append(d)
+        l["item"] = " / ".join(f"{it}{' ×' + format(u, 'g') if u != 1 else ''}" for it, u in vistos) or "—"
+
     lojas = []
     for li in np.where(ctx.lojas)[0]:
-        qpj = qr[li] + qf[li]
-        if qpj == 0 and qa[li] == 0:
+        qpj = ql_at[li] + ql_pv[li]
+        if qpj == 0 and ql_a1[li] == 0:
             continue
         lj = db["meta"]["lojas"][li]
-        lojas.append({"loja": lj["nome"], "marca": lj["marca"], "qtd": _r(qr[li], 0), "qtd_proj": _r(qpj, 0),
-                      "qtd_ano1": _r(qa[li], 0), "valor_proj": _r(vr[li] + vf[li]), "valor_ano1": _r(va[li]),
-                      "adic": _r(qpj - qa[li], 0), "cresc": _cresc(qpj, qa[li])})
-    marcas = {}
-    for l in lojas:
-        m = marcas.setdefault(l["marca"], {"marca": l["marca"], "qtd_proj": 0, "qtd_ano1": 0, "valor_proj": 0, "valor_ano1": 0})
-        for k in ("qtd_proj", "qtd_ano1", "valor_proj", "valor_ano1"):
-            m[k] += l[k] or 0
-    for m in marcas.values():
-        m["cresc"] = _cresc(m["qtd_proj"], m["qtd_ano1"])
+        lojas.append({"loja": lj["nome"], "marca": lj["marca"], "qtd": _r(ql_at[li], 0), "qtd_proj": _r(qpj, 0),
+                      "qtd_ano1": _r(ql_a1[li], 0), "valor_proj": _r(vl_at[li] + vl_pv[li]), "valor_ano1": _r(vl_a1[li]),
+                      "adic": _r(qpj - ql_a1[li], 0), "cresc": _cresc(qpj, ql_a1[li])})
+    mlist = []
+    for mk in range(M):
+        gs = slice(mk * I, (mk + 1) * I)
+        qp, q1 = q_pj[gs].sum(), q_a1[gs].sum()
+        if qp == 0 and q1 == 0:
+            continue
+        mlist.append({"marca": marcas[mk], "qtd_proj": _r(qp, 0), "qtd_ano1": _r(q1, 0), "valor_proj": _r(v_pj[gs].sum()),
+                      "valor_ano1": _r(v_a1[gs].sum()), "cresc": _cresc(qp, q1)})
+    ev = {"real": s_at.sum(0), "prev": s_pv.sum(0), "ano1": s_a1.sum(0)}
+    tab_im = {"linhas": [r for r in itens_marca]}
     return {
-        "chave": key, "nome": FAMILIAS[key]["nome"], "total": tab["total"], "produtos": tab["linhas"],
-        "semanas": tab["semanas"], "semana_futura": tab["semana_futura"],
+        "chave": key, "nome": FAMILIAS[key]["nome"], "total": tot,
+        "itens": itens, "itens_marca": itens_marca, "produtos": tab["linhas"],
+        "semanas": semanas, "semana_futura": semana_fut,
         "evolucao": {k: _lista(v, 1) for k, v in ev.items()},
-        "formatos": sorted(fmts.values(), key=lambda g: -g["qtd_proj"]),
         "lojas": sorted(lojas, key=lambda l: -(l["qtd_proj"] or 0)),
-        "marcas": sorted(marcas.values(), key=lambda m: -m["qtd_proj"]),
-        "insights": _insights_produtos(tab, n=5, min_ano1=20),
+        "marcas": sorted(mlist, key=lambda m: -m["qtd_proj"]),
+        "insights": _insights_produtos(tab_im, n=5, min_ano1=50),
     }
 
 

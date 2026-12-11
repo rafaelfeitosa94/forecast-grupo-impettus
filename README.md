@@ -56,6 +56,24 @@ MAN Vila Isabel) têm faturamento/TC/cupons, mas não produtos. Regras do Panora
 conta clientes nem cupons. Nada antes de 01/01/2025 (piso do coletor). Produtos são agrupados pela
 descrição normalizada (maiúsculas, sem acento).
 
+## De-para Amstel e Praya
+
+A aba **Amstel & Praya** e a **Apresentação** somam os produtos do PDV por item padronizado, usando `depara_amstel_praya.csv` (uma linha por marca + produto; separador `;`).
+
+| Marca | Itens |
+|---|---|
+| Mané | 600 ml, Long neck, Caneca, Tulipa (garotinho e chopp promocional entram em Tulipa) |
+| Buteco | 600 ml, Long neck, Caneca, Caldereta (garotinho e chopp 300 ml entram em Caldereta; 500 ml em Caneca) |
+| Espetto | 600 ml, Long neck, Caneca, Tulipa (copo 300/400 ml e garotinho em Tulipa; copo 500 ml em Caneca) |
+| Sirène | 600 ml, Long neck, Chopp |
+
+- **unidades**: baldes são desmembrados. Um balde de 4 × 600 ml vale 4 unidades de 600 ml, e um balde de long neck soma em Long neck. Um balde sem quantidade no nome recebe a quantidade de outro balde de mesmo preço.
+- **fator_valor**: num combo com comida (espetão, tábua, petisqueira), só a parte da bebida entra no valor, calculada pelo preço médio do item na marca.
+- Os itens marcados "revisar" na coluna `regra` caem em **Outros**, como o chopp liberado, o growler e o Vibes.
+- Pode editar o CSV à mão. `python depara.py` só acrescenta produtos novos e mantém as linhas editadas; `python depara.py --refazer` regera o arquivo pelas regras. O `publicar.py` roda esse passo sozinho.
+
+A **1ª venda** de cada produto e de cada item é a data da primeira venda nas lojas do recorte. A base começa em 01/01/2025, então essa data aparece como "início da base".
+
 ## Projeção: Prophet
 
 `forecast.py` usa o **Prophet** (Meta), feito para séries de negócio com horizontes médios e longos:
