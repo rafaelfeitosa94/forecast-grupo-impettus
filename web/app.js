@@ -707,6 +707,31 @@ function ajustarItens(el) {
 }
 const roItens = new ResizeObserver((es) => es.forEach((e) => ajustarItens(e.target)));
 
+/** Período filtrado (fechamento: realizado + projeção) × projeção da janela fixa de 2027, por item e marca. */
+function linhasJanela(f, p) {
+  const j = f.janela, chave = (r) => r.marca + '|' + r.item, mapa = {};
+  for (const r of f.itens_marca) mapa[chave(r)] = { marca: r.marca, item: r.item, filtrado: r.qtd_proj || 0, janela: 0 };
+  for (const r of j.itens_marca) (mapa[chave(r)] ||= { marca: r.marca, item: r.item, filtrado: 0, janela: 0 }).janela = r.qtd_proj || 0;
+  return Object.values(mapa).filter((r) => r.filtrado || r.janela).map((r) => ({ ...r,
+    var: r.filtrado ? (r.janela / r.filtrado - 1) * 100 : null,
+    dia_f: r.filtrado / p.dias, dia_j: r.janela / j.dias,
+    var_dia: r.filtrado ? ((r.janela / j.dias) / (r.filtrado / p.dias) - 1) * 100 : null }));
+}
+function blocoJanela(f, p, jan) {
+  const j = f.janela, qf = f.total.qtd_proj || 0, qj = j.total.qtd_proj || 0;
+  const v = qf ? (qj / qf - 1) * 100 : null;
+  const vd = qf ? ((qj / j.dias) / (qf / p.dias) - 1) * 100 : null;
+  const fechamento = p.dias_projetados ? `${int(f.total.qtd)} realizadas + ${int(qf - f.total.qtd)} projetadas` : 'realizado';
+  return `<h2 style="font-size:16px;margin:30px 0 4px">Período filtrado × ${esc(jan.nome)}</h2>
+    <p class="nota" style="margin:0 0 12px">Quanto o período filtrado vende (${dBR(p.de)} a ${dBR(p.ate)}, ${p.dias} dias) contra o que o modelo projeta para ${esc(jan.nome)} (${j.dias} dias${j.dias_projetados === j.dias ? ', tudo projeção' : ''}). Como os períodos têm tamanhos diferentes, a variação por dia compara o ritmo.</p>
+    <div class="tempo" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+      <div><div class="rot">Período filtrado</div><div class="val">${compacto(qf)}</div><div class="sub">un. · ${fechamento}</div></div>
+      <div class="destaque"><div class="rot">${esc(jan.nome)}</div><div class="val">${compacto(qj)}</div><div class="sub">un. projetadas · ${compacto(j.total.valor_proj, true)}</div></div>
+      <div><div class="rot">Variação</div><div class="val">${v == null ? '—' : pct(v)}</div><div class="sub">${v == null ? '' : (qj - qf >= 0 ? '+' : '') + int(qj - qf) + ' un. vs período filtrado'}</div></div>
+      <div><div class="rot">Variação por dia</div><div class="val">${vd == null ? '—' : pct(vd)}</div><div class="sub">${N0.format(qf / p.dias)} → ${N0.format(qj / j.dias)} un./dia</div></div>
+    </div>
+    <div class="tabela-wrap"><table class="tabela" id="tAprJn${f.chave}"></table></div>`;
+}
 function renderApres(d) {
   const p = d.periodo, el = $('#apresConteudo');
   const marcas = st.f.marcas.length ? st.f.marcas.map(nomeMarca).join(' · ') : 'Todas as marcas do grupo';
@@ -752,7 +777,8 @@ function renderApres(d) {
       <div class="itens-grade">${its.map((x) => cardItem(x, escala, p)).join('')}</div>
       ${fora ? `<p class="nota">${fora} item(ns) com volume muito pequeno (menos de ${int(corteMin)} un.) ficaram só na tabela abaixo.</p>` : ''}
       <h2 style="font-size:16px;margin:26px 0 8px">Por marca</h2>
-      <div class="tabela-wrap"><table class="tabela" id="tAprIm${f.chave}"></table></div></section>`;
+      <div class="tabela-wrap"><table class="tabela" id="tAprIm${f.chave}"></table></div>
+      ${blocoJanela(f, p, d.janela)}</section>`;
   }
   // ---------- comparativo
   html += `<section class="slide"><div class="kicker">Comparativo</div><h2 class="manchete">Amstel × Praya por marca e por produto</h2>
@@ -771,6 +797,14 @@ function renderApres(d) {
       { k: 'cresc_qtd', t: 'Vs ano −1', f: (v) => (v == null ? '<span class="muted">novo</span>' : delta(v)) },
       { k: 'valor_proj', t: 'Valor proj.', f: brl }, { k: 'primeira_venda', t: '1ª venda', f: (v) => (v ? dBR(v) : '—') },
     ], 'qtd_proj');
+    tabela($('#tAprJn' + f.chave), linhasJanela(f, p), [
+      { k: 'marca', t: 'Marca', esq: true, f: (v) => `<span class="marca-ponto" style="background:${corMarca(v)}"></span>${esc(nomeMarca(v))}` },
+      { k: 'item', t: 'Produto', esq: true, f: (v) => `<b>${esc(v)}</b>` },
+      { k: 'filtrado', t: 'Período filtrado', f: int }, { k: 'janela', t: d.janela.nome, f: (v) => `<b>${int(v)}</b>` },
+      { k: 'var', t: 'Variação', f: (v) => (v == null ? '<span class="muted">—</span>' : delta(v)) },
+      { k: 'dia_f', t: 'Média/dia filtrado', f: (v) => N1.format(v) }, { k: 'dia_j', t: 'Média/dia 2027', f: (v) => N1.format(v) },
+      { k: 'var_dia', t: 'Variação por dia', f: (v) => (v == null ? '<span class="muted">—</span>' : delta(v)) },
+    ], 'janela');
   }
   const marcasTodas = [...new Set(d.familias.flatMap((f) => f.marcas.map((m) => m.marca)))];
   const g = grafico('gAprMarcas');

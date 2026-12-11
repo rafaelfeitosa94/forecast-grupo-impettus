@@ -836,6 +836,9 @@ def api_foco(f: Filtros):
     return {"periodo": _periodo(ctx), "familias": [_familia(ctx, k) for k in FAMILIAS]}
 
 
+JANELA = {"de": "2027-01-04", "ate": "2027-03-20", "nome": "04/01 a 20/03/2027"}
+
+
 @app.post("/api/apresentacao")
 def api_apresentacao(f: Filtros):
     g = Filtros(marcas=f.marcas, de=f.de, ate=f.ate)        # só data e marca
@@ -849,7 +852,16 @@ def api_apresentacao(f: Filtros):
         fa["share_valor"] = _r((fa["total"]["valor_proj"] or 0) / total_valor * 100, 1) if total_valor else None
         fa["produtos"] = fa["produtos"][:15]
         fa["lojas"] = fa["lojas"][:12]
-    return {"periodo": _periodo(ctx), "familias": fams, "total_valor_produtos": _r(total_valor)}
+    # janela fixa de comparação (verão 2027): quanto deve vender vs o período filtrado
+    jctx = Ctx(Filtros(marcas=f.marcas, de=JANELA["de"], ate=JANELA["ate"]), usar_lojas=False, usar_produtos=False, usar_cupom=False)
+    for fa in fams:
+        j = _familia(jctx, fa["chave"])
+        enx = lambda r: {k: r.get(k) for k in ("marca", "item", "qtd_proj", "valor_proj", "qtd", "qtd_rest")}
+        fa["janela"] = {"de": dstr(jctx.a), "ate": dstr(jctx.b), "dias": jctx.b - jctx.a + 1,
+                        "dias_projetados": max(0, jctx.b - max(jctx.a, jctx.corte + 1) + 1),
+                        "total": {k: j["total"][k] for k in ("qtd_proj", "valor_proj", "qtd")},
+                        "itens": [enx(r) for r in j["itens"]], "itens_marca": [enx(r) for r in j["itens_marca"]]}
+    return {"periodo": _periodo(ctx), "familias": fams, "total_valor_produtos": _r(total_valor), "janela": JANELA}
 
 
 # =====================================================================================
