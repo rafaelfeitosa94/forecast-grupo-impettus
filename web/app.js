@@ -718,18 +718,45 @@ function linhasJanela(f, p) {
     var_dia: r.filtrado ? ((r.janela / j.dias) / (r.filtrado / p.dias) - 1) * 100 : null }));
 }
 function blocoJanela(f, p, jan) {
+  // só quantidade, item a item: período filtrado (vendido + a vender no filtro) × projeção da janela fixa de 2027
   const j = f.janela, qf = f.total.qtd_proj || 0, qj = j.total.qtd_proj || 0;
-  const v = qf ? (qj / qf - 1) * 100 : null;
-  const vd = qf ? ((qj / j.dias) / (qf / p.dias) - 1) * 100 : null;
-  const fechamento = p.dias_projetados ? `${int(f.total.qtd)} realizadas + ${int(qf - f.total.qtd)} projetadas` : 'realizado';
-  return `<h2 style="font-size:16px;margin:30px 0 4px">Período filtrado × ${esc(jan.nome)}</h2>
-    <p class="nota" style="margin:0 0 12px">Quanto o período filtrado vende (${dBR(p.de)} a ${dBR(p.ate)}, ${p.dias} dias) contra o que o modelo projeta para ${esc(jan.nome)} (${j.dias} dias${j.dias_projetados === j.dias ? ', tudo projeção' : ''}). Como os períodos têm tamanhos diferentes, a variação por dia compara o ritmo.</p>
+  const v = qf ? (qj / qf - 1) * 100 : null, vd = qf ? ((qj / j.dias) / (qf / p.dias) - 1) * 100 : null;
+  const jIt = Object.fromEntries(j.itens.map((x) => [x.item, x.qtd_proj || 0]));
+  const itens = [...new Set([...f.itens.map((x) => x.item), ...j.itens.map((x) => x.item)])].map((nome) => {
+    const x = f.itens.find((y) => y.item === nome) || { item: nome, qtd: 0, qtd_proj: 0, lojas: [] };
+    return { ...x, jan: jIt[nome] || 0 };
+  }).filter((x) => x.qtd_proj || x.jan).sort((a, b) => Math.max(b.qtd_proj, b.jan) - Math.max(a.qtd_proj, a.jan));
+  const escala = Math.max(1, ...itens.map((x) => Math.max(x.qtd_proj, x.jan)));
+  const w = (n) => `${Math.max(0, n / escala * 100).toFixed(1)}%`;
+  const cards = itens.map((x) => {
+    const vi = x.qtd_proj ? (x.jan / x.qtd_proj - 1) * 100 : null;
+    const vdi = x.qtd_proj ? ((x.jan / j.dias) / (x.qtd_proj / p.dias) - 1) * 100 : null;
+    const aVender = Math.max(0, x.qtd_proj - x.qtd);
+    return `<div class="item-card" style="min-height:0">
+      <div class="item-topo"><div class="item-nome">${comDica(esc(x.item), x)}</div>${vi == null ? '<span class="status novo">Novo</span>' : `<span class="status ${vi >= 0 ? 'alta' : 'queda'}">${vi >= 0 ? '▲' : '▼'} ${pct(vi)}</span>`}</div>
+      <div class="vvv" style="grid-template-columns:1fr 1fr">
+        <div><span>Período filtrado</span><b>${int(x.qtd_proj)}</b><small>${p.dias_projetados ? `${int(x.qtd)} vendidas + ${int(aVender)} a vender` : 'vendidas'}</small></div>
+        <div><span>${esc(jan.nome)}</span><b>${int(x.jan)}</b><small>vai vender (projeção)</small></div>
+      </div>
+      <div class="barras">
+        <div class="barra"><span>Filtrado</span><div class="trilho"><i class="vende" style="width:${w(x.qtd)}"></i><i class="vendera" style="width:${w(aVender)}"></i></div></div>
+        <div class="barra"><span>2027</span><div class="trilho"><i class="vendera" style="width:${w(x.jan)}"></i></div></div>
+      </div>
+      <div class="acao">${vi == null ? `Sem venda no período filtrado: <b>${int(x.jan)} un.</b> previstas em 2027.` : `<b>${x.jan - x.qtd_proj >= 0 ? '+' : ''}${int(x.jan - x.qtd_proj)} un.</b> em 2027 vs o período filtrado. Por dia: ${N1.format(x.qtd_proj / p.dias)} → ${N1.format(x.jan / j.dias)} un. (${pct(vdi)}).`}</div>
+    </div>`;
+  }).join('');
+  return `<h2 style="font-size:16px;margin:30px 0 4px">Período filtrado × ${esc(jan.nome)}: item a item</h2>
+    <p class="nota" style="margin:0 0 12px">Só quantidade. Período filtrado: ${dBR(p.de)} a ${dBR(p.ate)} (${p.dias} dias)${p.dias_projetados ? ', o que já foi vendido mais o que falta vender até o fim do filtro' : ''}. ${esc(jan.nome)}: ${j.dias} dias, tudo projeção. Como os períodos têm tamanhos diferentes, a variação por dia compara o ritmo.</p>
     <div class="tempo" style="grid-template-columns:repeat(4,minmax(0,1fr))">
-      <div><div class="rot">Período filtrado</div><div class="val">${compacto(qf)}</div><div class="sub">un. · ${fechamento}</div></div>
-      <div class="destaque"><div class="rot">${esc(jan.nome)}</div><div class="val">${compacto(qj)}</div><div class="sub">un. projetadas · ${compacto(j.total.valor_proj, true)}</div></div>
-      <div><div class="rot">Variação</div><div class="val">${v == null ? '—' : pct(v)}</div><div class="sub">${v == null ? '' : (qj - qf >= 0 ? '+' : '') + int(qj - qf) + ' un. vs período filtrado'}</div></div>
+      <div><div class="rot">Período filtrado</div><div class="val">${int(qf)}</div><div class="sub">un.${p.dias_projetados ? ` · ${int(f.total.qtd)} vendidas + ${int(qf - f.total.qtd)} a vender` : ' vendidas'}</div></div>
+      <div class="destaque"><div class="rot">${esc(jan.nome)}</div><div class="val">${int(qj)}</div><div class="sub">un. que vai vender (projeção)</div></div>
+      <div><div class="rot">Variação</div><div class="val">${v == null ? '—' : pct(v)}</div><div class="sub">${v == null ? '' : (qj - qf >= 0 ? '+' : '') + int(qj - qf) + ' un.'}</div></div>
       <div><div class="rot">Variação por dia</div><div class="val">${vd == null ? '—' : pct(vd)}</div><div class="sub">${N0.format(qf / p.dias)} → ${N0.format(qj / j.dias)} un./dia</div></div>
     </div>
+    <div class="leg-barras"><span><i style="background:var(--fam)"></i>vendido</span>
+      <span><i style="background:repeating-linear-gradient(135deg,var(--fam) 0 4px,color-mix(in srgb,var(--fam) 35%,var(--card)) 4px 8px)"></i>a vender (projeção)</span><span>· barras na mesma escala</span></div>
+    <div class="itens-grade">${cards}</div>
+    <h2 style="font-size:14px;margin:22px 0 6px">Item a item por marca</h2>
     <div class="tabela-wrap"><table class="tabela" id="tAprJn${f.chave}"></table></div>`;
 }
 /** Insight ao passar o mouse: em quais lojas o item vende (período filtrado: realizado + projeção). */
