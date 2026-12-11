@@ -5,6 +5,7 @@
 # Chamado pelo Agendador de Tarefas do Windows (tarefa "Forecast Grupo Impettus - atualizacao D-1").
 # Precisa rodar numa máquina da rede da empresa (o SQL Server só responde lá).
 #
+# Argumentos vão para o publicar.py (ex.: .\atualizar_diario.ps1 --sem-extrair).
 # Log de cada execução: data\logs\publicar_AAAA-MM-DD_HHmm.log (guarda os últimos 30).
 
 $ErrorActionPreference = 'Continue'
@@ -21,7 +22,7 @@ if (-not (Test-Path $python)) { $python = (Get-Command python -ErrorAction Silen
 "[{0:dd/MM/yyyy HH:mm:ss}] início · python: {1}" -f (Get-Date), $python | Out-File $log -Encoding utf8
 $env:PYTHONIOENCODING = 'utf-8'
 # cmd grava a saída do Python como veio (UTF-8); o redirecionamento do PowerShell 5 gravaria em UTF-16
-cmd.exe /c "`"$python`" -u publicar.py >> `"$log`" 2>&1"
+cmd.exe /c "`"$python`" -u publicar.py $($args -join ' ') >> `"$log`" 2>&1"
 $codigo = $LASTEXITCODE
 "[{0:dd/MM/yyyy HH:mm:ss}] fim · código {1}" -f (Get-Date), $codigo | Out-File $log -Append -Encoding utf8
 
