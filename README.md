@@ -120,9 +120,28 @@ python publicar.py --sem-enviar   # coleta (até ~15 min) + projeções (~5 min)
 2. No Vercel: *Add New → Project → Import* o repositório (o preset FastAPI é detectado pelo `vercel.json`).
 3. Em *Settings → Environment Variables* cadastre `DASH_LOGIN=mkt`, `DASH_SENHA` e `DASH_SECRET` (texto
    aleatório longo) e faça *Redeploy*.
-4. Para atualizar: `python publicar.py` (coleta, projeta, faz commit dos dados e `git push`; o Vercel publica
-   sozinho). Pode ser agendado no Agendador de Tarefas do Windows nesta máquina (a única que alcança o SQL
-   Server), por exemplo às 7h, depois da rodada das 23:59 do coletor do ERP.
+4. Para atualizar à mão: `python publicar.py` (coleta, projeta, faz commit dos dados e `git push`; o Vercel
+   publica sozinho).
+
+### Atualização diária automática (D-1)
+
+O SQL Server só responde na rede da empresa, então a rotina roda no **Agendador de Tarefas do Windows** de uma
+máquina dessa rede, não no GitHub.
+
+- **Tarefa:** `Forecast Grupo Impettus - atualizacao D-1`, todo dia às **06:30**, depois da rodada das 23:59 do
+  coletor do ERP. Roda `atualizar_diario.ps1`, que chama o `publicar.py`, e os dados vão até ontem.
+- **Se o computador estiver desligado às 06:30**, a tarefa roda assim que ele for ligado. Se falhar (por
+  exemplo, fora da rede), tenta de novo 2 vezes, a cada 30 minutos.
+- **Só roda com o usuário logado**, para usar a credencial do GitHub salva no Windows.
+- **Log:** `data\logs\publicar_AAAA-MM-DD_HHmm.log` (ficam os últimos 30).
+- **Rodar agora:** `Start-ScheduledTask -TaskName 'Forecast Grupo Impettus - atualizacao D-1'`
+- **Ver o resultado:** `Get-ScheduledTaskInfo -TaskName 'Forecast Grupo Impettus - atualizacao D-1'`
+  (`LastTaskResult` 0 = ok)
+- **Levar para outra máquina** (por exemplo o SRVTESTE, que fica sempre ligado):
+  1. Clone o repositório.
+  2. Copie o `.env`.
+  3. Instale `requirements-local.txt`.
+  4. Recrie a tarefa apontando para o `atualizar_diario.ps1` daquela pasta.
 
 ## Estrutura
 

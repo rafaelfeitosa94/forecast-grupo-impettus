@@ -53,7 +53,7 @@ def main():
     rodar(["git", "commit", "-m", f"Dados {datetime.now():%Y-%m-%d %H:%M}"])
     remotos = subprocess.run(["git", "remote"], cwd=ROOT, capture_output=True, text=True).stdout.split()
     if remotos:
-        rodar(["git", "pull", "--rebase", "-X", "theirs"])
+        rodar(["git", "pull", "--rebase", "--autostash", "-X", "theirs"])   # alterações locais não travam a rotina
         rodar(["git", "push"])
     else:
         print("Repositório sem remoto: configure o GitHub (ver README) para publicar no Vercel.")
