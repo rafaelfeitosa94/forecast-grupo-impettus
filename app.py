@@ -227,6 +227,9 @@ def _carregar():
         for (mk, prod), l in linhas.items():
             if prod in idx_prod and mk in marcas and depara.familia(prod):
                 i, j = idx_prod[prod], marcas.index(mk)
+                if l["item"] == depara.EXCLUIR:          # fora da análise
+                    dp_item[i, j] = -2
+                    continue
                 dp_item[i, j] = depara.ITENS.index(l["item"])
                 dp_u[i, j] = float(l["unidades"])
                 dp_fv[i, j] = float(l["fator_valor"])
@@ -234,10 +237,20 @@ def _carregar():
         for key in FAMILIAS:
             for i in np.where(fam[key])[0]:
                 for j in range(M):
-                    if dp_item[i, j] < 0:
-                        dp_item[i, j] = depara.ITENS.index(depara.item(nomes[i], marcas[j]))
+                    if dp_item[i, j] == -1:
+                        it = depara.item(nomes[i], marcas[j])
+                        if it == depara.EXCLUIR:
+                            dp_item[i, j] = -2
+                            continue
+                        dp_item[i, j] = depara.ITENS.index(it)
                         dp_u[i, j] = depara.unidades(nomes[i]) or 1
                         dp_fv[i, j] = 1.0
+        # produto excluído em todas as marcas onde vende: sai da família (e da tabela de produtos)
+        vend = np.zeros((P, M), dtype=bool)
+        vend[p["prod"], loja_marca[p["loja"]]] = True
+        for key in FAMILIAS:
+            fora = (vend & (dp_item == -2)).any(1) & ~(vend & (dp_item >= 0)).any(1)
+            fam[key] &= ~fora
         # primeiro dia de venda de cada produto em cada loja (32767 = nunca)
         prim = np.full((P, L), 32767, dtype=np.int16)
         np.minimum.at(prim, (p["prod"], p["loja"]), p["dia"].astype(np.int16))
@@ -677,6 +690,8 @@ def _familia(ctx: Ctx, key: str):
 
     q_at, v_at, s_at, ql_at, vl_at = realizado(a, b)
     q_a1, v_a1, s_a1, ql_a1, vl_a1 = realizado(a - ANO, b - ANO)
+    # ano -1 só no trecho já realizado agora (compara "vende" com o que vendia nas mesmas datas)
+    q_a1t, v_a1t = realizado(a - ANO, min(b, corte) - ANO)[:2] if min(b, corte) >= a else (np.zeros(G), np.zeros(G))
     # projeção: previsão diária do produto × participação da loja × unidades do de-para
     q_pv, v_pv, s_pv, ql_pv, vl_pv = np.zeros(G), np.zeros(G), np.zeros((G, nw)), np.zeros(L), np.zeros(L)
     lo, hi = max(a, corte + 1), min(b, corte + db["H"])
@@ -721,8 +736,13 @@ def _familia(ctx: Ctx, key: str):
             if gid[i, j] >= 0 and (ctx.lojas & (lm == j)).any() and db["prim"][i, ctx.lojas & (lm == j)].min() < 32767:
                 prods_g[gid[i, j]].append(l["produto"])
 
-    def linha(qa, va, qp, vp, q1, v1, sa, sp, s1, prim):
+    def linha(qa, va, qp, vp, q1, v1, sa, sp, s1, prim, q1t=0.0, v1t=0.0):
+        # vendeu = ano -1 (período todo) · vende = realizado no período · venderá = projeção do que falta
         return {"qtd": _r(qa, 0), "valor": _r(va), "qtd_proj": _r(qp, 0), "valor_proj": _r(vp),
+                "qtd_rest": _r(qp - qa, 0), "valor_rest": _r(vp - va),
+                "qtd_ano1_trecho": _r(q1t, 0), "qtd_ano1_rest": _r(q1 - q1t, 0),
+                "valor_ano1_trecho": _r(v1t), "valor_ano1_rest": _r(v1 - v1t),
+                "cresc_atual": _cresc(qa, q1t), "cresc_rest": _cresc(qp - qa, q1 - q1t),
                 "qtd_ano1": _r(q1, 0), "valor_ano1": _r(v1), "qtd_adic": _r(qp - q1, 0), "valor_adic": _r(vp - v1),
                 "cresc_qtd": _cresc(qp, q1), "cresc_valor": _cresc(vp, v1),
                 "preco_medio": _r(vp / qp) if qp else None,
@@ -735,7 +755,7 @@ def _familia(ctx: Ctx, key: str):
         if q_pj[g] == 0 and q_a1[g] == 0:
             continue
         mk, it = divmod(g, I)
-        r = linha(q_at[g], v_at[g], q_pj[g], v_pj[g], q_a1[g], v_a1[g], s_at[g], s_pv[g], s_a1[g], prim_g[g])
+        r = linha(q_at[g], v_at[g], q_pj[g], v_pj[g], q_a1[g], v_a1[g], s_at[g], s_pv[g], s_a1[g], prim_g[g], q_a1t[g], v_a1t[g])
         r.update(marca=marcas[mk], item=ITENS[it], produto=f"{ITENS[it]} · {nome_marca.get(marcas[mk], marcas[mk])}",
                  produtos=sorted(set(prods_g[g])), n_produtos=len(set(prods_g[g])))
         itens_marca.append(r)
@@ -746,7 +766,7 @@ def _familia(ctx: Ctx, key: str):
         if qp == 0 and q_a1[gs].sum() == 0:
             continue
         r = linha(q_at[gs].sum(), v_at[gs].sum(), qp, v_pj[gs].sum(), q_a1[gs].sum(), v_a1[gs].sum(),
-                  s_at[gs].sum(0), s_pv[gs].sum(0), s_a1[gs].sum(0), prim_g[gs].min())
+                  s_at[gs].sum(0), s_pv[gs].sum(0), s_a1[gs].sum(0), prim_g[gs].min(), q_a1t[gs].sum(), v_a1t[gs].sum())
         r.update(item=ITENS[it], produto=ITENS[it],
                  marcas=[marcas[mk] for mk in range(M) if q_pj[mk * I + it] > 0 or q_a1[mk * I + it] > 0],
                  n_produtos=len({x for g in gs for x in prods_g[g]}))

@@ -180,7 +180,6 @@ button { font-family: inherit; cursor: pointer; }
 /* foco */
 .familia { display: flex; flex-direction: column; gap: 14px; margin-bottom: 26px; }
 .familia-cab { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.fam-selo { font-family: var(--f-titulo); font-size: 22px; font-weight: 700; color: #fff; background: var(--fam); border-radius: 10px; padding: 4px 14px; letter-spacing: .02em; }
 .fam-desc { font-size: 12px; color: var(--muted); flex-basis: 100%; }
 .kpi.fam-kpi::before { background: var(--fam); }
 .primeira { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; font-weight: 700; color: var(--ink2); background: var(--chip); border-radius: 5px; padding: 0 6px; white-space: nowrap; }
@@ -259,3 +258,55 @@ button { font-family: inherit; cursor: pointer; }
   .capa-titulo { font-size: 48px; }
 }
 @media print { .sidebar, .topo, .apres-barra { display: none; } .app { margin: 0; } .slide { break-after: page; } }
+
+/* ---------- logos das cervejas (sempre do mesmo tamanho) ---------- */
+.logo-cerveja { width: var(--lc, 64px); height: var(--lc, 64px); object-fit: contain; flex: none; display: block;
+  filter: drop-shadow(0 3px 8px rgba(0,0,0,.22)); }
+.familia-cab .logo-cerveja { --lc: 64px; }
+.familia-cab h2 { font-size: 26px; margin: 0; }
+
+/* ---------- apresentação v2 ---------- */
+.slide { padding: 40px 48px; }
+.slide::after { display: none; }
+.slide-capa { min-height: 520px; }
+.capa-logos { display: flex; gap: 22px; align-items: center; margin: 26px 0 10px; }
+.capa-logos .logo-cerveja { --lc: 132px; }
+.capa-logos .x { font-family: var(--f-titulo); font-size: 34px; opacity: .7; }
+.capa-rodape { display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; margin-top: 28px; flex-wrap: wrap; }
+.slide-cab { display: flex; gap: 22px; align-items: center; margin-bottom: 22px; position: relative; z-index: 1; }
+.slide-cab .logo-cerveja { --lc: 96px; }
+.slide-cab h2.manchete { margin: 4px 0 0; }
+.slide-faixa { position: absolute; left: 0; top: 0; bottom: 0; width: 8px; background: var(--fam, var(--accent)); }
+.tempo { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; margin-bottom: 26px; }
+.tempo > div { padding: 16px 18px; border-left: 1px solid var(--line); }
+.tempo > div:first-child { border-left: 0; }
+.tempo .rot { font-size: 11px; text-transform: uppercase; letter-spacing: .12em; font-weight: 700; color: var(--muted); }
+.tempo .val { font-family: var(--f-titulo); font-size: 30px; line-height: 1.1; color: var(--ink); margin: 4px 0 2px; }
+.tempo .sub { font-size: 12px; color: var(--ink2); }
+.tempo .destaque { background: color-mix(in srgb, var(--fam, var(--accent)) 10%, var(--card)); }
+.tempo .destaque .val { color: var(--fam, var(--accent)); }
+.itens-grade { display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); gap: 16px; }
+.item-card { border: 1px solid var(--line); border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 12px; background: var(--card); min-height: 300px; }
+.item-topo { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.item-nome { font-family: var(--f-titulo); font-size: 22px; line-height: 1.1; color: var(--ink); }
+.item-marcas { font-size: 11px; color: var(--muted); margin-top: 3px; }
+.status { font-size: 11px; font-weight: 800; border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
+.status.alta { color: var(--good); background: color-mix(in srgb, var(--good) 14%, transparent); }
+.status.queda { color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent); }
+.status.estavel, .status.novo { color: var(--ink2); background: var(--chip); }
+.vvv { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.vvv div span { display: block; font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em; font-weight: 700; color: var(--muted); }
+.vvv div b { font-size: 18px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.vvv div small { display: block; font-size: 11px; color: var(--muted); }
+.barras { display: flex; flex-direction: column; gap: 6px; }
+.barra { display: grid; grid-template-columns: 58px 1fr; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
+.barra .trilho { height: 12px; border-radius: 6px; background: var(--grid); display: flex; overflow: hidden; }
+.barra .vende { background: var(--fam, var(--accent)); }
+.barra .vendera { background: repeating-linear-gradient(135deg, var(--fam, var(--accent)) 0 4px, color-mix(in srgb, var(--fam, var(--accent)) 35%, var(--card)) 4px 8px); }
+.barra .vendeu { background: var(--muted); opacity: .55; }
+.acao { margin-top: auto; font-size: 12.5px; color: var(--ink2); border-top: 1px dashed var(--line); padding-top: 10px; }
+.acao b { color: var(--ink); }
+.leg-barras { display: flex; gap: 16px; font-size: 11.5px; color: var(--muted); margin: -6px 0 16px; flex-wrap: wrap; }
+.leg-barras i { display: inline-block; width: 18px; height: 10px; border-radius: 3px; vertical-align: -1px; margin-right: 5px; }
+.slide .tabela { font-size: 13px; }
+@media (max-width: 1100px) { .tempo { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tempo > div:nth-child(3) { border-left: 0; } .tempo > div:nth-child(n+3) { border-top: 1px solid var(--line); } }

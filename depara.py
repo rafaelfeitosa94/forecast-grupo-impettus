@@ -11,6 +11,7 @@ Por marca (pedido do marketing):
   Espetto -> 600 ml, Long neck, Caneca, Tulipa       (copo 300/400 ml e garotinho = Tulipa; copo 500 ml = Caneca)
   Sirène  -> 600 ml, Long neck, Chopp
 Baldes são desmembrados: os de 600 ml somam em 600 ml, os de long neck em Long neck.
+No Buteco o que não é desses itens (chopp liberado, combo Hora do Rufino) fica fora: item "Excluir".
 
 O resultado fica em depara_amstel_praya.csv (separador ";"), que pode ser editado à mão:
 o painel usa o CSV e só aplica as regras abaixo aos produtos que ainda não estão nele.
@@ -27,6 +28,7 @@ CSV_PATH = os.path.join(ROOT, "depara_amstel_praya.csv")
 
 FAMILIAS = {"AMSTEL": "Amstel", "PRAYA": "Praya"}
 ITENS = ["600 ml", "Long neck", "Caneca", "Tulipa", "Caldereta", "Chopp", "Lata", "Outros"]
+EXCLUIR = "Excluir"     # item que não entra na análise (ex.: ação de chopp liberado no Buteco)
 CAMPOS = ["familia", "marca", "produto", "item", "unidades", "fator_valor", "regra"]
 
 COMBO_COMIDA = re.compile(r"ESPET|TABUA|PETISQ|HORA DO|SHOT")
@@ -65,6 +67,11 @@ def unidades(nome: str):
 
 
 def item(nome: str, marca: str) -> str:
+    it = _item(nome, marca)
+    return EXCLUIR if it == "Outros" and marca == "BUTECO" else it
+
+
+def _item(nome: str, marca: str) -> str:
     n = nome
     if re.search(r"LATA|(?<!\d)350\s*ML|(?<!\d)269|(?<!\d)473", n):
         return "Lata"
@@ -125,11 +132,13 @@ def regras(pares, preco_medio):
                 notas.append(f"balde sem quantidade no nome: {l['unidades']} un. pelo preço (R$ {pm or 0:.2f} / R$ {r or 0:.2f})")
         elif l["unidades"] > 1:
             notas.append(f"{l['unidades']} un. pela descrição")
-        if COMBO_COMIDA.search(l["produto"]) and pm and r and l["item"] != "Outros":
+        if COMBO_COMIDA.search(l["produto"]) and pm and r and l["item"] not in ("Outros", EXCLUIR):
             l["fator_valor"] = round(min(1.0, l["unidades"] * r / pm), 3)
             notas.append(f"combo com comida: só {l['fator_valor']:.0%} do valor é a bebida")
         if l["item"] == "Outros":
             notas.append("sem formato definido: revisar")
+        if l["item"] == EXCLUIR:
+            notas.append("fora da análise (ação de chopp liberado / fora dos itens do Buteco)")
         l["regra"] = "; ".join(notas)
     return linhas
 
@@ -145,14 +154,15 @@ def ler_csv(path=CSV_PATH):
                 r["fator_valor"] = float(str(r["fator_valor"]).replace(",", "."))
             except (TypeError, ValueError):
                 continue
-            if r.get("item") not in ITENS:
+            if r.get("item") not in ITENS and r.get("item") != EXCLUIR:
                 r["item"] = "Outros"
             out[(r["marca"].strip().upper(), r["produto"].strip().upper())] = r
     return out
 
 
 def gravar_csv(linhas, path=CSV_PATH):
-    linhas = sorted(linhas, key=lambda l: (l["familia"], l["marca"], ITENS.index(l["item"]), l["produto"]))
+    ordem = ITENS + [EXCLUIR]
+    linhas = sorted(linhas, key=lambda l: (l["familia"], l["marca"], ordem.index(l["item"]), l["produto"]))
     with open(path, "w", encoding="utf-8-sig", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=CAMPOS, delimiter=";")
         w.writeheader()

@@ -58,7 +58,7 @@ descrição normalizada (maiúsculas, sem acento).
 
 ## De-para Amstel e Praya
 
-A aba **Amstel & Praya** e a **Apresentação** somam os produtos do PDV por item padronizado, usando `depara_amstel_praya.csv` (uma linha por marca + produto; separador `;`).
+A aba **Amstel & Praya** e a **Apresentação** (com os logos `web/assets/amstel_logo.png` e `praya_logo.png`, ambos 512 × 512) somam os produtos do PDV por item padronizado, usando `depara_amstel_praya.csv` (uma linha por marca + produto; separador `;`).
 
 | Marca | Itens |
 |---|---|
@@ -69,7 +69,8 @@ A aba **Amstel & Praya** e a **Apresentação** somam os produtos do PDV por ite
 
 - **unidades**: baldes são desmembrados. Um balde de 4 × 600 ml vale 4 unidades de 600 ml, e um balde de long neck soma em Long neck. Um balde sem quantidade no nome recebe a quantidade de outro balde de mesmo preço.
 - **fator_valor**: num combo com comida (espetão, tábua, petisqueira), só a parte da bebida entra no valor, calculada pelo preço médio do item na marca.
-- Os itens marcados "revisar" na coluna `regra` caem em **Outros**, como o chopp liberado, o growler e o Vibes.
+- Os itens marcados "revisar" na coluna `regra` caem em **Outros**, como o growler, o Pilsen 1 litro e o Vibes.
+- No Buteco, o que não é 600 ml, long neck, caneca ou caldereta fica **fora da análise** (item `Excluir`): o chopp liberado, que é uma ação, e o combo Hora do Rufino.
 - Pode editar o CSV à mão. `python depara.py` só acrescenta produtos novos e mantém as linhas editadas; `python depara.py --refazer` regera o arquivo pelas regras. O `publicar.py` roda esse passo sozinho.
 
 A **1ª venda** de cada produto e de cada item é a data da primeira venda nas lojas do recorte. A base começa em 01/01/2025, então essa data aparece como "início da base".

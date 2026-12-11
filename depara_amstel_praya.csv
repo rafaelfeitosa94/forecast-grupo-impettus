@@ -39,8 +39,8 @@ AMSTEL;BUTECO;PAGUE 2 E LEVE 3 CALDERETA AMSTEL;Caldereta;3;1;3 un. pela descri�
 AMSTEL;BUTECO;PETISQUEIRA +2 CALDERETA AMSTEL;Caldereta;2;0,308;"2 un. pela descrição; combo com comida: só 31% do valor é a bebida"
 AMSTEL;BUTECO;TABUA DONA ISAURA + 2 AMSTEL CALDERETA;Caldereta;2;0,161;"2 un. pela descrição; combo com comida: só 16% do valor é a bebida"
 AMSTEL;BUTECO;LATA AMSTEL 350ML;Lata;1;1;
-AMSTEL;BUTECO;CHOPP LIBERADO AMSTEL;Outros;1;1;sem formato definido: revisar
-AMSTEL;BUTECO;HORA DO RUFINO COM AMSTEL;Outros;1;1;sem formato definido: revisar
+AMSTEL;BUTECO;CHOPP LIBERADO AMSTEL;Excluir;1;1;fora da análise (ação de chopp liberado / fora dos itens do Buteco)
+AMSTEL;BUTECO;HORA DO RUFINO COM AMSTEL;Excluir;1;1;fora da análise (ação de chopp liberado / fora dos itens do Buteco)
 AMSTEL;ESPETTO;BALDE 4 AMSTEL 600ML;600 ml;4;1;4 un. pela descrição
 AMSTEL;ESPETTO;BALDE AMSTEL 4 600ML;600 ml;4;1;4 un. pela descrição
 AMSTEL;ESPETTO;BALDE AMSTEL 600ML 5UN EV;600 ml;5;1;5 un. pela descrição

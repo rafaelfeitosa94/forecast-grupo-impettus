@@ -281,7 +281,7 @@ function grafico(id) {
 }
 addEventListener('resize', () => Object.values(st.graficos).forEach((g) => !g.isDisposed() && g.resize()));
 /** Cards e blocos ficam lado a lado só quando todos cabem inteiros; senão, um abaixo do outro. */
-const LARGURA_MIN = { cards: 235, 'grade-2': 460, 'grade-3': 300 };
+const LARGURA_MIN = { cards: 210, 'grade-2': 460, 'grade-3': 300 };
 const roGrade = new ResizeObserver((ents) => ents.forEach((e) => ajustarGrade(e.target)));
 function ajustarGrade(el) {
   const tipo = Object.keys(LARGURA_MIN).find((c) => el.classList.contains(c));
@@ -545,7 +545,7 @@ function renderFoco(d) {
     const t = f.total, k = f.chave;
     const fut = f.semana_futura;
     return `<div class="familia fam-${k.toLowerCase()}">
-      <div class="familia-cab"><span class="fam-selo">${f.nome}</span>
+      <div class="familia-cab">${logoCerveja(k, f.nome)}<h2>${f.nome}</h2>
         <span class="pill">${int(t.n_itens)} itens padronizados</span><span class="pill">${int(t.n_produtos)} produtos do PDV</span>${primeira(t.primeira_venda)}
         <span class="fam-desc">Quantidades pelo de-para: baldes desmembrados (balde de 4 × 600 ml = 4 unidades de 600 ml; balde de long neck soma em long neck) e, nos combos com comida, só a parte da bebida entra no valor.</span></div>
       <div class="cards">
@@ -659,42 +659,121 @@ function narrativa(f, p) {
   if (!p.tem_ano1) b.push('O período não tem ano anterior na base (dados desde 01/01/2025): sem comparação.');
   return b;
 }
+const LOGO_CERVEJA = { AMSTEL: 'assets/amstel_logo.png', PRAYA: 'assets/praya_logo.png' };
+const logoCerveja = (k, nome) => `<img class="logo-cerveja" src="${LOGO_CERVEJA[k]}" alt="${esc(nome)}">`;
+/** Situação do item vs ano −1 (com rótulo: a cor nunca aparece sozinha). */
+function situacao(it) {
+  if (it.cresc_qtd == null) return it.qtd_proj > 0 ? ['novo', 'Novo'] : ['estavel', 'Sem venda'];
+  if (it.cresc_qtd >= 5) return ['alta', '▲ Em alta'];
+  if (it.cresc_qtd <= -5) return ['queda', '▼ Em queda'];
+  return ['estavel', '● Estável'];
+}
+/** Uma frase objetiva para quem monta a ação. */
+function fraseAcao(it, p) {
+  const [s] = situacao(it);
+  const ritmo = it.cresc_atual != null && p.dias_realizados ? ` Até agora vende ${pct(it.cresc_atual)} vs as mesmas datas do ano −1.` : '';
+  if (s === 'novo') return `<b>Item novo</b> (desde ${dBR(it.primeira_venda)}): sem base de comparação. Vale dar visibilidade.${ritmo}`;
+  if (s === 'queda') return `<b>Recuperar:</b> faltam ${int(-it.qtd_adic)} un. para igualar o ano −1.${ritmo}`;
+  if (s === 'alta') return `<b>Potencializar:</b> +${int(it.qtd_adic)} un. projetadas acima do ano −1.${ritmo}`;
+  return `<b>Manter:</b> volume em linha com o ano −1 (${pct(it.cresc_qtd)}).${ritmo}`;
+}
+function cardItem(it, escala, p) {
+  const [cls, rot] = situacao(it);
+  const w = (v) => `${Math.max(0, (v || 0) / escala * 100).toFixed(1)}%`;
+  const marcas = (it.marcas || [it.marca]).map(nomeMarca).join(' · ');
+  return `<div class="item-card">
+    <div class="item-topo"><div><div class="item-nome">${esc(it.item)}</div><div class="item-marcas">${esc(marcas)}</div></div>
+      <span class="status ${cls}">${rot}</span></div>
+    <div class="vvv">
+      <div><span>Vendeu</span><b>${int(it.qtd_ano1)}</b><small>ano −1<br>${compacto(it.valor_ano1, true)}</small></div>
+      <div><span>Vende</span><b>${int(it.qtd)}</b><small>até ${dBR(st.meta.data_corte).slice(0, 5)}<br>${compacto(it.valor, true)}</small></div>
+      <div><span>Venderá</span><b>${p.dias_projetados ? int(it.qtd_rest) : '—'}</b><small>${p.dias_projetados ? 'até ' + dBR(p.ate).slice(0, 5) + '<br>' + compacto(it.valor_rest, true) : 'período encerrado'}</small></div>
+    </div>
+    <div class="barras">
+      <div class="barra"><span>Este ano</span><div class="trilho"><i class="vende" style="width:${w(it.qtd)}"></i><i class="vendera" style="width:${w(it.qtd_rest)}"></i></div></div>
+      <div class="barra"><span>Ano −1</span><div class="trilho"><i class="vendeu" style="width:${w(it.qtd_ano1)}"></i></div></div>
+    </div>
+    <div class="vvv" style="grid-template-columns:1fr 1fr 1fr">
+      <div><span>Fechamento</span><b>${int(it.qtd_proj)}</b><small>un. projetadas</small></div>
+      <div><span>Vs ano −1</span><b>${it.cresc_qtd == null ? '—' : pct(it.cresc_qtd)}</b><small>${it.qtd_adic == null ? '' : (it.qtd_adic >= 0 ? '+' : '') + int(it.qtd_adic) + ' un.'}</small></div>
+      <div><span>1ª venda</span><b style="font-size:15px">${dBR(it.primeira_venda)}</b><small>${it.primeira_venda === st.meta.data_min ? 'início da base' : 'nas lojas do recorte'}</small></div>
+    </div>
+    <div class="acao">${fraseAcao(it, p)}</div>
+  </div>`;
+}
+function ajustarItens(el) {
+  const n = el.children.length, gap = 16, min = 290;
+  el.style.setProperty('--n', Math.max(1, Math.min(n, Math.floor((el.clientWidth + gap) / (min + gap)))));
+}
+const roItens = new ResizeObserver((es) => es.forEach((e) => ajustarItens(e.target)));
+
 function renderApres(d) {
   const p = d.periodo, el = $('#apresConteudo');
   const marcas = st.f.marcas.length ? st.f.marcas.map(nomeMarca).join(' · ') : 'Todas as marcas do grupo';
   const est = (st.atalhos || []).find((a) => a.de === p.de && a.ate === p.ate);
-  // logo sobre placa branca: a versão para fundo claro fica legível em qualquer cor de capa
-  const logo = T[marcaAtual()].logo.light;
-  let html = `<section class="slide slide-capa"><div class="logo-placa"><img src="${logo}" alt="${esc(T[marcaAtual()].nome)}"></div>
+  const nomePer = est ? est.nome : dBR(p.de) + ' a ' + dBR(p.ate);
+  const logoMarca = T[marcaAtual()].logo.light;
+  const verbo = p.dias_projetados ? 'deve vender' : 'vendeu';
+  // ---------- capa
+  let html = `<section class="slide slide-capa">
     <div class="kicker">Apresentação · ${esc(marcas)}</div>
-    <h2>Amstel &amp; Praya<br>${est ? esc(est.nome) : dBR(p.de) + ' a ' + dBR(p.ate)}</h2>
-    <p>O que já vendemos, o que o modelo projeta até o fim do período e como isso se compara ao ano anterior${p.tem_ano1 ? ` (${dBR(p.ano1_de)} a ${dBR(p.ano1_ate)})` : ''}. ${p.dias_projetados ? `${p.dias_projetados} dos ${p.dias} dias do período são projeção.` : 'Período encerrado: números realizados.'}</p></section>`;
+    <div class="capa-logos">${d.familias.map((f, i) => (i ? '<span class="x">&amp;</span>' : '') + logoCerveja(f.chave, f.nome)).join('')}</div>
+    <h2>Amstel &amp; Praya<br>${esc(nomePer)}</h2>
+    <p>O que cada produto vendeu no ano anterior, o que vende agora e o que o modelo projeta até o fim do período${p.tem_ano1 ? ` (comparação: ${dBR(p.ano1_de)} a ${dBR(p.ano1_ate)})` : ''}. ${p.dias_projetados ? `${p.dias_realizados} dias realizados e ${p.dias_projetados} projetados.` : 'Período encerrado: números realizados.'}</p>
+    <div class="capa-rodape"><div class="logo-placa"><img src="${logoMarca}" alt="${esc(T[marcaAtual()].nome)}"></div>
+      <span style="font-size:12px;opacity:.8">Dados até ${dBR(st.meta.data_corte)} · projeção ${esc(st.meta.modelo.biblioteca.split(' ')[0])}</span></div></section>`;
   for (const f of d.familias) {
     const t = f.total, k = f.chave.toLowerCase();
-    const verbo = p.dias_projetados ? 'deve vender' : 'vendeu';
     const manchete = t.cresc_qtd != null
-      ? `${f.nome} ${verbo} <em>${compacto(t.qtd_proj)} unidades</em> no período, <em>${pct(t.cresc_qtd)}</em> ${t.cresc_qtd >= 0 ? 'acima' : 'abaixo'} do ano anterior`
+      ? `${f.nome} ${verbo} <em>${compacto(t.qtd_proj)} unidades</em>, <em>${pct(t.cresc_qtd)}</em> ${t.cresc_qtd >= 0 ? 'acima' : 'abaixo'} do ano anterior`
       : `${f.nome} ${verbo} <em>${compacto(t.qtd_proj)} unidades</em> no período`;
-    html += `<section class="slide fam-${k}"><div class="kicker">${f.nome} · insights</div><h2 class="manchete">${manchete}</h2>
-      <div class="numeros">
-        <div class="numero"><b>${compacto(t.qtd_proj)}</b><span>unidades projetadas</span></div>
-        <div class="numero"><b>${compacto(t.valor_proj, true)}</b><span>em vendas projetadas</span></div>
-        <div class="numero"><b>${t.qtd_adic == null ? '—' : (t.qtd_adic >= 0 ? '+' : '') + compacto(t.qtd_adic)}</b><span>volume adicional vs ano −1</span></div>
-        <div class="numero"><b>${pct(t.cresc_valor)}</b><span>crescimento em valor</span></div>
-        <div class="numero"><b>${f.share_valor == null ? '—' : N1.format(f.share_valor) + '%'}</b><span>da venda de produtos</span></div>
+    // ---------- resumo da cerveja
+    html += `<section class="slide fam-${k}"><span class="slide-faixa"></span>
+      <div class="slide-cab">${logoCerveja(f.chave, f.nome)}<div><div class="kicker">${f.nome} · resumo do período</div><h2 class="manchete">${manchete}</h2></div></div>
+      <div class="tempo">
+        <div><div class="rot">Vendeu · ano −1</div><div class="val">${compacto(t.qtd_ano1)}</div><div class="sub">un. · ${compacto(t.valor_ano1, true)}</div></div>
+        <div><div class="rot">Vende · até ${dBR(st.meta.data_corte)}</div><div class="val">${compacto(t.qtd)}</div><div class="sub">un. · ${compacto(t.valor, true)}</div></div>
+        <div><div class="rot">Venderá · até ${dBR(p.ate)}</div><div class="val">${p.dias_projetados ? compacto(t.qtd_proj - t.qtd) : '—'}</div><div class="sub">${p.dias_projetados ? 'un. · ' + compacto(t.valor_proj - t.valor, true) : 'período encerrado'}</div></div>
+        <div class="destaque"><div class="rot">Fechamento projetado</div><div class="val">${compacto(t.qtd_proj)}</div><div class="sub">un. · ${compacto(t.valor_proj, true)} · ${f.share_valor == null ? '' : N1.format(f.share_valor) + '% da venda de produtos'}</div></div>
       </div>
       <div class="slide-grade"><ul class="bullets">${narrativa(f, p).map((x) => `<li>${x}</li>`).join('')}</ul>
         <div><div class="grafico" id="gApr${f.chave}" style="height:300px"></div></div></div></section>`;
+    // ---------- produto a produto
+    const corteMin = Math.max(50, (t.qtd_proj || 0) * 0.005);          // itens com menos de 0,5% do volume viram nota
+    const its = f.itens.filter((x) => Math.max(x.qtd_proj || 0, x.qtd_ano1 || 0) >= corteMin);
+    const escala = Math.max(1, ...its.map((x) => Math.max(x.qtd_proj || 0, x.qtd_ano1 || 0)));
+    const fora = f.itens.length - its.length;
+    html += `<section class="slide fam-${k}"><span class="slide-faixa"></span>
+      <div class="slide-cab">${logoCerveja(f.chave, f.nome)}<div><div class="kicker">${f.nome} · produto a produto</div>
+        <h2 class="manchete">O que cada produto vendeu, vende e venderá</h2></div></div>
+      <div class="leg-barras"><span><i class="barra-leg" style="background:var(--fam)"></i>vende (realizado)</span>
+        <span><i style="background:repeating-linear-gradient(135deg,var(--fam) 0 4px,color-mix(in srgb,var(--fam) 35%,var(--card)) 4px 8px)"></i>venderá (projeção)</span>
+        <span><i style="background:var(--muted);opacity:.55"></i>vendeu (ano −1)</span><span>· barras na mesma escala</span></div>
+      <div class="itens-grade">${its.map((x) => cardItem(x, escala, p)).join('')}</div>
+      ${fora ? `<p class="nota">${fora} item(ns) com volume muito pequeno (menos de ${int(corteMin)} un.) ficaram só na tabela abaixo.</p>` : ''}
+      <h2 style="font-size:16px;margin:26px 0 8px">Por marca</h2>
+      <div class="tabela-wrap"><table class="tabela" id="tAprIm${f.chave}"></table></div></section>`;
   }
-  html += `<section class="slide"><div class="kicker">Comparativo</div><h2 class="manchete">Amstel × Praya por marca</h2>
+  // ---------- comparativo
+  html += `<section class="slide"><div class="kicker">Comparativo</div><h2 class="manchete">Amstel × Praya por marca e por produto</h2>
     <div class="slide-grade"><div class="grafico" id="gAprMarcas" style="height:340px"></div>
     <div class="grafico" id="gAprFmt" style="height:340px"></div></div>
-    <p class="nota">Projeção = realizado até ${dBR(st.meta.data_corte)} + previsão Prophet até ${dBR(p.ate)}. Unidades pelo de-para Amstel/Praya: baldes desmembrados (balde de 600 ml soma em 600 ml, de long neck em long neck) e, nos combos com comida, só a bebida entra no valor.</p></section>`;
+    <p class="nota">Projeção = realizado até ${dBR(st.meta.data_corte)} + previsão Prophet até ${dBR(p.ate)}. Unidades pelo de-para Amstel/Praya: baldes desmembrados (balde de 600 ml soma em 600 ml, de long neck em long neck) e, nos combos com comida, só a bebida entra no valor. Chopp liberado do Buteco fora da análise.</p></section>`;
   el.innerHTML = html;
-  for (const f of d.familias) graficoSemanal('gApr' + f.chave, f, corFam(f.chave));
-  // comparativo por marca
+  $$('.itens-grade', el).forEach((g) => { ajustarItens(g); roItens.observe(g); });
+  for (const f of d.familias) {
+    graficoSemanal('gApr' + f.chave, f, corFam(f.chave));
+    tabela($('#tAprIm' + f.chave), f.itens_marca, [
+      { k: 'marca', t: 'Marca', esq: true, f: (v) => `<span class="marca-ponto" style="background:${corMarca(v)}"></span>${esc(nomeMarca(v))}` },
+      { k: 'item', t: 'Produto', esq: true, f: (v) => `<b>${esc(v)}</b>` },
+      { k: 'qtd_ano1', t: 'Vendeu (ano −1)', f: int }, { k: 'qtd', t: 'Vende (atual)', f: int },
+      { k: 'qtd_rest', t: 'Venderá', f: (v) => (p.dias_projetados ? int(v) : '—') }, { k: 'qtd_proj', t: 'Fechamento', f: (v) => `<b>${int(v)}</b>` },
+      { k: 'cresc_qtd', t: 'Vs ano −1', f: (v) => (v == null ? '<span class="muted">novo</span>' : delta(v)) },
+      { k: 'valor_proj', t: 'Valor proj.', f: brl }, { k: 'primeira_venda', t: '1ª venda', f: (v) => (v ? dBR(v) : '—') },
+    ], 'qtd_proj');
+  }
   const marcasTodas = [...new Set(d.familias.flatMap((f) => f.marcas.map((m) => m.marca)))];
-  const g = grafico('gAprMarcas'), t = tok();
+  const g = grafico('gAprMarcas');
   g.setOption({
     ...baseEixos(), grid: { left: 8, right: 16, top: 34, bottom: 8, containLabel: true },
     xAxis: eixoCat(marcasTodas.map(nomeMarca)), yAxis: eixoValor((v) => compacto(v)),
@@ -704,16 +783,14 @@ function renderApres(d) {
     legend: { ...baseEixos().legend, itemHeight: 8 },
   }, true);
   const fmts = [...new Set(d.familias.flatMap((f) => f.itens.map((x) => x.item)))];
-  const g2 = grafico('gAprFmt');
-  g2.setOption({
+  grafico('gAprFmt').setOption({
     ...baseEixos(), grid: { left: 8, right: 16, top: 34, bottom: 8, containLabel: true },
     xAxis: eixoCat(fmts), yAxis: eixoValor((v) => compacto(v)),
     tooltip: { ...baseEixos().tooltip, axisPointer: { type: 'shadow' } },
-    series: d.familias.map((f) => ({ name: f.nome + ' por item', type: 'bar', barWidth: 16, itemStyle: { color: corFam(f.chave), borderRadius: [4, 4, 0, 0] },
+    series: d.familias.map((f) => ({ name: f.nome + ' por produto', type: 'bar', barWidth: 16, itemStyle: { color: corFam(f.chave), borderRadius: [4, 4, 0, 0] },
       data: fmts.map((x) => (f.itens.find((y) => y.item === x) || {}).qtd_proj || 0) })),
     legend: { ...baseEixos().legend, itemHeight: 8 },
   }, true);
-  void t;
 }
 
 // ------------------------------------------------------------------ abas, tema, sidebar
