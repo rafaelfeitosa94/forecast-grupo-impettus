@@ -1,0 +1,9 @@
+.env
+__pycache__/
+*.pyc
+data/cache/
+data/*.log
+data/logs/
+data/*.tmp*
+.vercel
+Resumo_conversa_*.md

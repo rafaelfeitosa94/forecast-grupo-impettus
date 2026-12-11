@@ -1,0 +1,9 @@
+# Máquina interna (coleta no SQL Server + projeções Prophet + servidor local)
+-r requirements.txt
+uvicorn
+python-dotenv
+pandas
+pyarrow
+pyodbc
+prophet
+holidays

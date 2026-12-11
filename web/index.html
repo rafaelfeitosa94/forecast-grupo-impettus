@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forecast · Grupo Impettus</title>
+<link rel="icon" href="assets/impettus_logo_light.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;600;700&family=Montserrat:wght@400;500;600;700&family=Fredoka:wght@500;600;700&family=Outfit:wght@400;500;600&family=Bree+Serif&family=Nunito:wght@400;600;700&family=Anton&family=Work+Sans:wght@400;500;600;700&family=Oswald:wght@500;600&family=Arvo:wght@400;700&family=Poppins:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script src="themes.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+<script>if (typeof echarts === 'undefined') document.write('<script src="https://unpkg.com/echarts@5.5.1/dist/echarts.min.js"><\/script>');</script>
+<script>
+  (function () { // aplica o tema antes de pintar (sem piscar)
+    let t = 'light';
+    try { t = localStorage.getItem('fc_tema') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); } catch (e) {}
+    document.documentElement.dataset.theme = t;
+    try { if (localStorage.getItem('fc_sidebar') === '0') document.documentElement.classList.add('sb-oculta'); } catch (e) {}
+  })();
+</script>
+</head>
+<body data-brand="IMPETTUS">
+
+<aside class="sidebar" id="sidebar" aria-label="Filtros">
+  <div class="sb-topo">
+    <img class="sb-logo" id="sbLogo" src="assets/impettus_logo_light.png" alt="Grupo Impettus">
+    <button class="btn-icone" id="btnFecharSb" title="Ocultar filtros" aria-label="Ocultar filtros">«</button>
+  </div>
+  <div class="sb-corpo">
+    <div class="filtro">
+      <div class="f-label">Marca</div>
+      <div class="ms" id="fMarca"></div>
+    </div>
+    <div class="filtro">
+      <div class="f-label">Loja</div>
+      <div class="ms" id="fLoja"></div>
+    </div>
+    <div class="filtro">
+      <div class="f-label">Data</div>
+      <div class="chips" id="fEstacoes"></div>
+      <div class="intervalo">
+        <label><span>De</span><input type="date" class="inp" id="fDe"></label>
+        <label><span>Até</span><input type="date" class="inp" id="fAte"></label>
+      </div>
+      <div class="duplo" id="fDataDuplo"></div>
+      <div class="f-ajuda" id="fDataAjuda"></div>
+    </div>
+    <div class="filtro">
+      <div class="f-label">Produto</div>
+      <div class="ms" id="fProduto"></div>
+    </div>
+    <div class="filtro">
+      <div class="f-label">Valor do cupom (R$)</div>
+      <div class="intervalo">
+        <label><span>Mín.</span><input type="number" class="inp" id="fCupMin" min="0" step="10" placeholder="0"></label>
+        <label><span>Máx.</span><input type="number" class="inp" id="fCupMax" min="0" step="10" placeholder="sem limite"></label>
+      </div>
+      <div class="duplo" id="fCupDuplo"></div>
+      <div class="chips chips-peq" id="fCupFaixas"></div>
+    </div>
+    <button class="btn btn-ghost btn-largo" id="btnLimpar">Limpar filtros</button>
+    <div class="sb-modelo" id="sbModelo"></div>
+  </div>
+</aside>
+
+<div class="app">
+  <header class="topo">
+    <div class="topo-arte" id="topoArte" aria-hidden="true"></div>
+    <button class="btn-icone btn-sb" id="btnAbrirSb" title="Mostrar/ocultar filtros" aria-label="Mostrar/ocultar filtros">☰</button>
+    <div class="topo-marca">
+      <img class="topo-logo" id="topoLogo" alt="">
+      <div>
+        <div class="marca-nome" id="marcaNome">Grupo Impettus</div>
+        <h1 class="titulo">Forecast <span>projeções de vendas</span></h1>
+      </div>
+    </div>
+    <nav class="abas" role="tablist">
+      <button role="tab" class="aba ativa" data-aba="geral">Visão geral</button>
+      <button role="tab" class="aba" data-aba="produtos">Produtos</button>
+      <button role="tab" class="aba" data-aba="foco">Amstel &amp; Praya</button>
+      <button role="tab" class="aba" data-aba="apres">Apresentação</button>
+    </nav>
+    <div class="topo-acoes">
+      <span class="atualizado" id="atualizado">—</span>
+      <button class="btn-icone" id="btnTema" title="Tema claro/escuro" aria-label="Alternar tema">☾</button>
+      <button class="btn btn-ghost" id="btnSair">Sair</button>
+    </div>
+  </header>
+  <div class="faixa" id="faixa" aria-hidden="true"></div>
+
+  <main class="conteudo">
+    <div class="periodo" id="periodo"></div>
+    <div class="carregando" id="carregando" hidden><span class="spin"></span> calculando…</div>
+
+    <!-- ========================= VISÃO GERAL ========================= -->
+    <section class="painel" id="aba-geral">
+      <div class="cards" id="cardsKpi"></div>
+      <div class="grade-2">
+        <div class="card bloco bloco-largo">
+          <div class="bloco-topo">
+            <h2>Evolução: realizado, projeção e ano anterior</h2>
+            <div class="seg" id="segMetrica">
+              <button class="ativo" data-m="faturamento">Faturamento</button>
+              <button data-m="tc">TC</button>
+              <button data-m="cupons">Cupons</button>
+            </div>
+          </div>
+          <div class="grafico" id="gSerie" style="height:340px"></div>
+          <p class="nota" id="notaSerie"></p>
+        </div>
+      </div>
+      <div class="card bloco">
+        <h2>Destaques</h2>
+        <div class="insights" id="insGeral"></div>
+      </div>
+      <div class="grade-2">
+        <div class="card bloco">
+          <h2>Faturamento por marca: projeção × ano anterior</h2>
+          <div class="grafico" id="gMarcas" style="height:300px"></div>
+        </div>
+        <div class="card bloco">
+          <h2>Lojas: projeção do período</h2>
+          <div class="tabela-wrap altura-300"><table class="tabela" id="tLojas"></table></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========================= PRODUTOS ========================= -->
+    <section class="painel" id="aba-produtos" hidden>
+      <div class="cards" id="cardsProd"></div>
+      <div class="grade-3" id="insProd"></div>
+      <div class="card bloco">
+        <div class="bloco-topo">
+          <h2>Produtos: quantidade, valor e projeção</h2>
+          <div class="acoes-tab">
+            <input class="inp inp-busca" id="buscaProd" placeholder="Buscar produto…">
+            <button class="btn btn-ghost" id="btnCsv">Exportar CSV</button>
+          </div>
+        </div>
+        <div class="tabela-wrap altura-600"><table class="tabela" id="tProd"></table></div>
+        <p class="nota">Projeção = realizado até o último dia com dados + previsto (Prophet) até o fim do período. Ano −1 = as mesmas datas 52 semanas antes (mesmo dia da semana). Evolução: semanas do período — realizado, <span class="leg leg-prev">projetado</span> e <span class="leg leg-a1">ano −1</span>.</p>
+      </div>
+    </section>
+
+    <!-- ========================= AMSTEL & PRAYA ========================= -->
+    <section class="painel" id="aba-foco" hidden>
+      <div id="focoConteudo"></div>
+    </section>
+
+    <!-- ========================= APRESENTAÇÃO ========================= -->
+    <section class="painel" id="aba-apres" hidden>
+      <div class="apres-barra">
+        <span class="muted">Esta aba segue somente os filtros de <b>Data</b> e <b>Marca</b>.</span>
+        <button class="btn btn-ghost" id="btnTelaCheia">⛶ Tela cheia</button>
+      </div>
+      <div id="apresConteudo" class="apres"></div>
+    </section>
+  </main>
+</div>
+
+<div class="tooltip-spark" id="tipSpark" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

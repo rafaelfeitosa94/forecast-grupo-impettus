@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forecast · Grupo Impettus</title>
+<link rel="icon" href="assets/impettus_logo_light.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;600;700&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script src="themes.js"></script>
+<script>
+  (function () {
+    let tema = 'light';
+    try { tema = localStorage.getItem('fc_tema') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); } catch (e) {}
+    const tk = window.BRAND_THEMES.IMPETTUS, r = document.documentElement;
+    r.dataset.theme = tema;
+    for (const k of Object.keys(tk[tema])) r.style.setProperty('--' + k, tk[tema][k]);
+    r.style.setProperty('--f-titulo', tk.fontes.titulo); r.style.setProperty('--f-corpo', tk.fontes.corpo);
+    window.__tema = tema;
+  })();
+</script>
+</head>
+<body class="capa">
+  <section class="capa-hero" aria-hidden="true">
+    <div class="capa-arte"></div>
+    <div class="capa-hero-txt">
+      <img class="capa-logo" id="capaLogo" src="assets/impettus_logo_dark.png" alt="">
+      <p class="capa-kicker">Inteligência de vendas</p>
+      <h1 class="capa-titulo">Forecast<br><span>projeções do grupo</span></h1>
+      <p class="capa-desc">Faturamento, TC, cupons e produtos — o realizado, o ano anterior e o que vem pela frente, estação a estação.</p>
+      <div class="capa-marcas">
+        <img src="assets/mane_logo.png" alt="Mané">
+        <img src="assets/espetto_logo_dark.png" alt="Espetto Carioca">
+        <img src="assets/buteco_logo_dark.png" alt="Buteco Seu Rufino">
+        <img src="assets/bendito_logo_dark.png" alt="Momento Bendito">
+        <img src="assets/sirene_logo.png" alt="Sirène">
+      </div>
+    </div>
+  </section>
+
+  <main class="capa-login" aria-labelledby="tituloLogin">
+    <form id="form" class="login-card" novalidate>
+      <h2 id="tituloLogin">Acesso restrito</h2>
+      <p class="muted">Entre com o usuário e a senha do marketing.</p>
+      <label class="campo"><span>Usuário</span>
+        <input id="usuario" class="inp" autocomplete="username" autocapitalize="off" spellcheck="false" required autofocus>
+      </label>
+      <label class="campo"><span>Senha</span>
+        <input id="senha" class="inp" type="password" autocomplete="current-password" required>
+      </label>
+      <label class="lembrar"><input type="checkbox" id="lembrar"> Manter conectado (30 dias)</label>
+      <div id="erro" class="erro" role="alert" hidden></div>
+      <button class="btn btn-primario btn-largo" id="btn">Entrar</button>
+      <p class="rodape muted">Grupo Impettus · dados do ERP / coletor do PDV</p>
+    </form>
+  </main>
+
+<script>
+  const $ = (s) => document.querySelector(s);
+  $('#form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const erro = $('#erro'), btn = $('#btn');
+    erro.hidden = true;
+    const usuario = $('#usuario').value.trim(), senha = $('#senha').value;
+    if (!usuario || !senha) { erro.textContent = 'Informe usuário e senha.'; erro.hidden = false; return; }
+    btn.disabled = true; btn.textContent = 'Entrando…';
+    try {
+      const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ usuario, senha, lembrar: $('#lembrar').checked }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.detail || 'Erro ' + r.status);
+      location.replace('/');
+    } catch (err) {
+      erro.textContent = err.message === 'Failed to fetch' ? 'Servidor indisponível.' : err.message;
+      erro.hidden = false; btn.disabled = false; btn.textContent = 'Entrar'; $('#senha').value = ''; $('#senha').focus();
+    }
+  });
+</script>
+</body>
+</html>

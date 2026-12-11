@@ -1,0 +1,5 @@
+# Dependências do servidor publicado (Vercel): só o necessário para servir o dashboard.
+# Para extrair dados e rodar as projeções (máquina na rede do SQL Server) use requirements-local.txt.
+fastapi
+pydantic
+numpy

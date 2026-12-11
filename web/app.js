@@ -1,0 +1,695 @@
+/* Forecast · Grupo Impettus — front-end (filtros em sidebar, 4 abas, ECharts) */
+(() => {
+'use strict';
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const T = window.BRAND_THEMES;
+
+// ------------------------------------------------------------------ formatação
+const nf = (d) => new Intl.NumberFormat('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d });
+const N0 = nf(0), N1 = nf(1), N2 = nf(2);
+const brl = (v) => v == null ? '—' : 'R$ ' + N0.format(v);
+const brl2 = (v) => v == null ? '—' : 'R$ ' + N2.format(v);
+const int = (v) => v == null ? '—' : N0.format(v);
+function compacto(v, moeda) {
+  if (v == null) return '—';
+  const a = Math.abs(v), p = moeda ? 'R$ ' : '';
+  if (a >= 1e6) return p + N1.format(v / 1e6) + ' mi';
+  if (a >= 1e4) return p + N0.format(v / 1e3) + ' mil';
+  return p + N0.format(v);
+}
+const pct = (v) => v == null ? '—' : (v > 0 ? '+' : '') + N1.format(v) + '%';
+const dBR = (s) => s ? s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(0, 4) : '—';
+const dCurta = (s) => s.slice(8, 10) + '/' + s.slice(5, 7);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function delta(v, inverso) {
+  if (v == null) return '<span class="delta nul">sem ano −1</span>';
+  const pos = inverso ? v < 0 : v >= 0;
+  return `<span class="delta ${pos ? 'pos' : 'neg'}">${v >= 0 ? '▲' : '▼'} ${pct(v)}</span>`;
+}
+const addDias = (s, n) => { const d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+const difDias = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5);
+
+// ------------------------------------------------------------------ estado
+const st = {
+  meta: null, aba: 'geral', metrica: 'faturamento',
+  f: { marcas: [], lojas: [], de: null, ate: null, produtos: [], cupom_min: null, cupom_max: null },
+  dados: {}, tema: document.documentElement.dataset.theme || 'light', graficos: {},
+};
+const tok = () => T[marcaAtual()][st.tema];
+function marcaAtual() { return st.f.marcas.length === 1 && T[st.f.marcas[0]] ? st.f.marcas[0] : 'IMPETTUS'; }
+const corMarca = (m) => (window.BRAND_SERIES[m] || { light: '#888', dark: '#999' })[st.tema];
+const nomeMarca = (m) => (st.meta && st.meta.marcas_nome[m]) || m;
+
+// ------------------------------------------------------------------ tema / marca
+function aplicarTema() {
+  const m = marcaAtual(), th = T[m], tk = th[st.tema], r = document.documentElement;
+  r.dataset.theme = st.tema;
+  for (const k of Object.keys(tk)) r.style.setProperty('--' + k, tk[k]);
+  const S = window.STATUS[st.tema];
+  r.style.setProperty('--good', S.good); r.style.setProperty('--bad', S.bad);
+  r.style.setProperty('--f-titulo', th.fontes.titulo); r.style.setProperty('--f-corpo', th.fontes.corpo);
+  document.body.dataset.brand = m;
+  $('#topoLogo').src = th.logo[st.tema]; $('#topoLogo').style.height = Math.min(th.logo.altura, 44) + 'px';
+  $('#sbLogo').src = T.IMPETTUS.logo[st.tema];
+  $('#marcaNome').textContent = th.nome + (m === 'IMPETTUS' ? '' : ' · ' + th.sub);
+  $('#faixa').innerHTML = th.paleta.map((c) => `<i style="background:${c}"></i>`).join('');
+  const arte = $('#topoArte'), a = th.arte;
+  arte.style.backgroundImage = a ? `url(${a.src})` : '';
+  arte.style.backgroundSize = a && a.contain ? 'auto 140%' : '420px auto';
+  arte.style.backgroundRepeat = a && a.contain ? 'no-repeat' : 'repeat';
+  arte.style.backgroundPosition = a && a.contain ? 'right center' : 'center';
+  arte.style.opacity = a ? a[st.tema].opacity * 0.5 : 0;
+  arte.style.filter = (a && a[st.tema].filter) || '';
+  $('#btnTema').textContent = st.tema === 'dark' ? '☀' : '☾';
+}
+
+// ------------------------------------------------------------------ multiselect
+function multiSelect(el, { placeholder, opcoes, onChange, maxLista = 300, busca = true }) {
+  el.innerHTML = `<button type="button" class="ms-botao"></button>
+    <div class="ms-painel">${busca ? '<input class="inp ms-busca" placeholder="Buscar…">' : ''}
+    <div class="ms-acoes"><button type="button" data-a="todos">Marcar visíveis</button><button type="button" data-a="limpar">Limpar</button></div>
+    <div class="ms-lista"></div></div><div class="ms-tags"></div>`;
+  let sel = [];
+  const botao = $('.ms-botao', el), lista = $('.ms-lista', el), inp = $('.ms-busca', el), tags = $('.ms-tags', el);
+  const visiveis = () => {
+    const q = inp ? inp.value.trim().toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '') : '';
+    const termos = q.split(/\s+/).filter(Boolean);
+    return opcoes().filter((o) => termos.every((t) => o.busca.includes(t)));
+  };
+  function desenhar() {
+    const vs = visiveis(), mostra = vs.slice(0, maxLista);
+    lista.innerHTML = mostra.map((o) => `<label class="ms-item"><input type="checkbox" value="${esc(o.v)}" ${sel.includes(o.v) ? 'checked' : ''}>
+      <span>${esc(o.label)}</span>${o.extra ? `<small>${esc(o.extra)}</small>` : ''}</label>`).join('')
+      + (vs.length > maxLista ? `<div class="f-ajuda">+${int(vs.length - maxLista)} itens — refine a busca</div>` : '')
+      + (!vs.length ? '<div class="f-ajuda">Nada encontrado.</div>' : '');
+  }
+  function rotulo() {
+    const all = opcoes();
+    botao.textContent = sel.length ? (sel.length === 1 ? (all.find((o) => o.v === sel[0]) || { label: sel[0] }).label : sel.length + ' selecionados') : placeholder;
+    botao.classList.toggle('tem', sel.length > 0);
+    tags.innerHTML = sel.length > 1 ? sel.slice(0, 8).map((v) => `<span class="ms-tag">${esc((all.find((o) => o.v === v) || { label: v }).label)}<button data-v="${esc(v)}" aria-label="remover">×</button></span>`).join('')
+      + (sel.length > 8 ? `<span class="ms-tag">+${sel.length - 8}</span>` : '') : '';
+  }
+  botao.addEventListener('click', (e) => { e.stopPropagation(); $$('.ms.aberto').forEach((m) => m !== el && m.classList.remove('aberto')); el.classList.toggle('aberto'); if (el.classList.contains('aberto')) { desenhar(); inp && inp.focus(); } });
+  $('.ms-painel', el).addEventListener('click', (e) => e.stopPropagation());
+  inp && inp.addEventListener('input', desenhar);
+  lista.addEventListener('change', (e) => {
+    const v = e.target.value;
+    sel = e.target.checked ? [...sel, v] : sel.filter((x) => x !== v);
+    rotulo(); onChange(sel);
+  });
+  $('.ms-acoes', el).addEventListener('click', (e) => {
+    const a = e.target.dataset.a; if (!a) return;
+    sel = a === 'limpar' ? [] : [...new Set([...sel, ...visiveis().slice(0, maxLista).map((o) => o.v)])];
+    desenhar(); rotulo(); onChange(sel);
+  });
+  tags.addEventListener('click', (e) => { const v = e.target.dataset.v; if (v == null) return; sel = sel.filter((x) => x !== v); rotulo(); onChange(sel); });
+  rotulo();
+  return { set(v) { sel = [...v]; rotulo(); if (el.classList.contains('aberto')) desenhar(); }, get: () => sel, refresh() { const ok = new Set(opcoes().map((o) => o.v)); const antes = sel.length; sel = sel.filter((v) => ok.has(v)); rotulo(); return antes !== sel.length; } };
+}
+document.addEventListener('click', () => $$('.ms.aberto').forEach((m) => m.classList.remove('aberto')));
+
+// ------------------------------------------------------------------ slider duplo
+function duplo(el, { min, max, step = 1, onInput, onChange }) {
+  el.innerHTML = '<div class="trilho"></div><div class="faixa-sel"></div><input type="range" aria-label="início"><input type="range" aria-label="fim">';
+  const [r1, r2] = $$('input', el), fx = $('.faixa-sel', el);
+  for (const r of [r1, r2]) { r.min = min; r.max = max; r.step = step; }
+  const pinta = () => {
+    const a = +r1.value, b = +r2.value, w = (+r1.max - +r1.min) || 1;
+    fx.style.left = ((Math.min(a, b) - r1.min) / w * 100) + '%';
+    fx.style.width = (Math.abs(b - a) / w * 100) + '%';
+  };
+  const ev = (fn) => () => { if (+r1.value > +r2.value) [r1.value, r2.value] = [r2.value, r1.value]; pinta(); fn && fn(+r1.value, +r2.value); };
+  for (const r of [r1, r2]) { r.addEventListener('input', ev(onInput)); r.addEventListener('change', ev(onChange)); }
+  return { set(a, b) { r1.value = a; r2.value = b; pinta(); }, limites(a, b) { for (const r of [r1, r2]) { r.min = a; r.max = b; } pinta(); } };
+}
+
+// ------------------------------------------------------------------ filtros
+let msMarca, msLoja, msProd, slData, slCup;
+const opMarcas = () => st.meta.marcas.map((m) => ({ v: m, label: nomeMarca(m), busca: (m + ' ' + nomeMarca(m)).toUpperCase() }));
+function opLojas() {
+  const ms = st.f.marcas;
+  return st.meta.lojas.filter((l) => !ms.length || ms.includes(l.marca))
+    .map((l) => ({ v: l.chave, label: l.nome, extra: l.metodo === 'inativa' ? 'inativa' : '', busca: l.chave }));
+}
+let _opProdCache = null;
+function opProdutos() {
+  const ms = st.f.marcas;
+  const mask = ms.reduce((acc, m) => acc | (1 << st.meta.marcas.indexOf(m)), 0);
+  const chave = mask;
+  if (_opProdCache && _opProdCache.k === chave) return _opProdCache.v;
+  const v = st.meta.produtos.filter((p) => !mask || (p[1] & mask))
+    .map((p) => ({ v: p[0], label: p[0], extra: p[2] ? compacto(p[2], true) : '', busca: p[0] }));
+  _opProdCache = { k: chave, v };
+  return v;
+}
+
+function montarFiltros() {
+  msMarca = multiSelect($('#fMarca'), { placeholder: 'Todas as marcas', opcoes: opMarcas, busca: false, onChange: (v) => {
+    st.f.marcas = v; _opProdCache = null;
+    if (msLoja.refresh()) st.f.lojas = msLoja.get();
+    if (msProd.refresh()) st.f.produtos = msProd.get();
+    aplicarTema(); recarregar();
+  } });
+  msLoja = multiSelect($('#fLoja'), { placeholder: 'Todas as lojas', opcoes: opLojas, onChange: (v) => { st.f.lojas = v; recarregar(); } });
+  msProd = multiSelect($('#fProduto'), { placeholder: 'Todos os produtos', opcoes: opProdutos, maxLista: 250, onChange: (v) => { st.f.produtos = v; recarregar(); } });
+
+  // datas: estações + atalhos
+  const corte = st.meta.data_corte, hoje = addDias(corte, 1);
+  const atalhos = [
+    ...st.meta.estacoes.map((e) => ({ id: e.id, nome: e.nome, de: e.de, ate: e.ate, estacao: true })),
+    { id: 'u30', nome: 'Últimos 30 dias', de: addDias(corte, -29), ate: corte },
+    { id: 'p30', nome: 'Próximos 30 dias', de: hoje, ate: addDias(corte, 30) },
+    { id: 'p90', nome: 'Próximos 90 dias', de: hoje, ate: addDias(corte, 90) },
+    { id: 'a26', nome: 'Ano 2026', de: '2026-01-01', ate: '2026-12-31' },
+  ];
+  st.atalhos = atalhos;
+  $('#fEstacoes').innerHTML = atalhos.map((a) => `<button class="chip" data-id="${a.id}" title="${dBR(a.de)} a ${dBR(a.ate)}">${a.estacao ? estacaoIcone(a.id) + ' ' : ''}${a.nome}</button>`).join('');
+  $('#fEstacoes').addEventListener('click', (e) => {
+    const b = e.target.closest('.chip'); if (!b) return;
+    const a = atalhos.find((x) => x.id === b.dataset.id);
+    definirPeriodo(a.de, a.ate);
+  });
+  const min = st.meta.data_min, max = st.meta.data_max, total = difDias(min, max);
+  $('#fDe').min = $('#fAte').min = min; $('#fDe').max = $('#fAte').max = max;
+  slData = duplo($('#fDataDuplo'), { min: 0, max: total, step: 1,
+    onInput: (a, b) => { $('#fDe').value = addDias(min, a); $('#fAte').value = addDias(min, b); },
+    onChange: (a, b) => definirPeriodo(addDias(min, a), addDias(min, b)) });
+  for (const id of ['#fDe', '#fAte']) $(id).addEventListener('change', () => definirPeriodo($('#fDe').value, $('#fAte').value));
+
+  // valor do cupom
+  slCup = duplo($('#fCupDuplo'), { min: 0, max: 600, step: 10,
+    onInput: (a, b) => { $('#fCupMin').value = a || ''; $('#fCupMax').value = b >= 600 ? '' : b; },
+    onChange: (a, b) => definirCupom(a || null, b >= 600 ? null : b) });
+  slCup.set(0, 600);
+  const faixas = st.faixasCup = [[null, 50, 'até R$ 50'], [50, 100, 'R$ 50–100'], [100, 200, 'R$ 100–200'], [200, 400, 'R$ 200–400'], [400, null, 'acima de R$ 400']];
+  $('#fCupFaixas').innerHTML = faixas.map((f, i) => `<button class="chip" data-i="${i}">${f[2]}</button>`).join('');
+  $('#fCupFaixas').addEventListener('click', (e) => { const b = e.target.closest('.chip'); if (!b) return; const f = faixas[+b.dataset.i]; definirCupom(f[0], f[1]); });
+  for (const id of ['#fCupMin', '#fCupMax']) $(id).addEventListener('change', () => {
+    const v = (x) => x === '' ? null : Math.max(0, +x);
+    definirCupom(v($('#fCupMin').value), v($('#fCupMax').value));
+  });
+  $('#btnLimpar').addEventListener('click', () => {
+    st.f = { marcas: [], lojas: [], de: null, ate: null, produtos: [], cupom_min: null, cupom_max: null };
+    msMarca.set([]); msLoja.set([]); msProd.set([]); _opProdCache = null;
+    definirCupom(null, null, false); padraoPeriodo(false); aplicarTema(); recarregar();
+  });
+}
+function estacaoIcone(id) { return id.startsWith('verao') ? '☀️' : id.startsWith('outono') ? '🍂' : id.startsWith('inverno') ? '❄️' : '🌸'; }
+
+function definirPeriodo(de, ate, rec = true) {
+  if (!de || !ate) return;
+  if (de > ate) [de, ate] = [ate, de];
+  const min = st.meta.data_min, max = st.meta.data_max;
+  de = de < min ? min : de > max ? max : de; ate = ate > max ? max : ate < min ? min : ate;
+  st.f.de = de; st.f.ate = ate;
+  $('#fDe').value = de; $('#fAte').value = ate;
+  slData.set(difDias(min, de), difDias(min, ate));
+  $$('#fEstacoes .chip').forEach((c) => { const a = st.atalhos.find((x) => x.id === c.dataset.id); c.classList.toggle('ativo', a.de === de && a.ate === ate); });
+  const corte = st.meta.data_corte;
+  const real = Math.max(0, Math.min(difDias(de, corte) + 1, difDias(de, ate) + 1));
+  $('#fDataAjuda').textContent = `${difDias(de, ate) + 1} dias · ${real} realizados, ${difDias(de, ate) + 1 - real} projetados`;
+  if (rec) recarregar();
+}
+function padraoPeriodo(rec) {
+  const corte = st.meta.data_corte;
+  const atual = st.meta.estacoes.find((e) => e.de <= corte && corte <= e.ate) || st.meta.estacoes[st.meta.estacoes.length - 1];
+  definirPeriodo(atual.de, atual.ate, rec);
+}
+function definirCupom(a, b, rec = true) {
+  st.f.cupom_min = a; st.f.cupom_max = b;
+  $('#fCupMin').value = a ?? ''; $('#fCupMax').value = b ?? '';
+  slCup.set(a ?? 0, b ?? 600);
+  $$('#fCupFaixas .chip').forEach((c, i) => c.classList.toggle('ativo', !!st.faixasCup && st.faixasCup[i][0] === a && st.faixasCup[i][1] === b));
+  if (rec) recarregar();
+}
+
+// ------------------------------------------------------------------ dados
+let _timer = null, _ctrl = {};
+function recarregar() { st.dados = {}; clearTimeout(_timer); _timer = setTimeout(carregarAba, 250); }
+async function api(rota, corpo) {
+  _ctrl[rota] && _ctrl[rota].abort();
+  const c = (_ctrl[rota] = new AbortController());
+  const r = await fetch(rota, { method: corpo ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json' }, body: corpo ? JSON.stringify(corpo) : undefined, signal: c.signal });
+  if (r.status === 401) { location.replace('/login'); throw new Error('login'); }
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || 'Erro ' + r.status);
+  return r.json();
+}
+async function carregarAba() {
+  const aba = st.aba;
+  const rota = { geral: '/api/painel', produtos: '/api/painel', foco: '/api/foco', apres: '/api/apresentacao' }[aba];
+  const chave = rota;
+  $('#carregando').hidden = false;
+  try {
+    if (!st.dados[chave]) st.dados[chave] = await api(rota, st.f);
+    if (st.aba !== aba) return;
+    const d = st.dados[chave];
+    renderPeriodo(d.periodo, aba);
+    ({ geral: renderGeral, produtos: renderProdutos, foco: renderFoco, apres: renderApres })[aba](d);
+  } catch (e) {
+    if (e.name !== 'AbortError' && e.message !== 'login') { console.error(e); $('#periodo').innerHTML = `<span class="delta neg">Erro: ${esc(e.message)}</span>`; }
+  } finally { $('#carregando').hidden = true; }
+}
+
+function renderPeriodo(p, aba) {
+  const fs = [];
+  if (aba !== 'apres') {
+    if (st.f.lojas.length) fs.push(st.f.lojas.length + ' loja(s)');
+    if (st.f.produtos.length && aba !== 'geral') fs.push(st.f.produtos.length + ' produto(s)');
+    if ((st.f.cupom_min != null || st.f.cupom_max != null) && aba === 'geral') fs.push('cupom ' + (st.f.cupom_min != null ? 'de R$ ' + st.f.cupom_min : '') + (st.f.cupom_max != null ? ' até R$ ' + st.f.cupom_max : ' ou mais'));
+  }
+  const marcas = st.f.marcas.length ? st.f.marcas.map(nomeMarca).join(', ') : 'Todas as marcas';
+  $('#periodo').innerHTML = `<span class="pill">📅 ${dBR(p.de)} – ${dBR(p.ate)}</span>
+    <span><b>${p.dias_realizados}</b> dias realizados · <b>${p.dias_projetados}</b> projetados</span>
+    <span>Ano −1: ${p.tem_ano1 ? dBR(p.ano1_de) + ' – ' + dBR(p.ano1_ate) : 'sem histórico'}</span>
+    <span>${esc(marcas)}${fs.length ? ' · ' + esc(fs.join(' · ')) : ''}</span>`;
+}
+
+// ------------------------------------------------------------------ gráficos
+function grafico(id) {
+  const el = document.getElementById(id);
+  if (!el) return null;
+  let g = st.graficos[id];
+  if (g && g.getDom() !== el) { g.dispose(); g = null; }
+  if (!g) { g = echarts.init(el, null, { renderer: 'canvas' }); st.graficos[id] = g; }
+  return g;
+}
+addEventListener('resize', () => Object.values(st.graficos).forEach((g) => !g.isDisposed() && g.resize()));
+function baseEixos() {
+  const t = tok();
+  return {
+    textStyle: { fontFamily: getComputedStyle(document.body).fontFamily, color: t.ink2 },
+    grid: { left: 8, right: 16, top: 36, bottom: 8, containLabel: true },
+    tooltip: { trigger: 'axis', backgroundColor: t.card, borderColor: t.line, textStyle: { color: t.ink, fontSize: 12 }, axisPointer: { type: 'line', lineStyle: { color: t.muted } } },
+    legend: { top: 0, left: 0, textStyle: { color: t.ink2, fontSize: 12 }, itemWidth: 18, itemHeight: 3, icon: 'roundRect' },
+  };
+}
+function eixoValor(fmt) { const t = tok(); return { type: 'value', axisLabel: { color: t.muted, formatter: fmt }, splitLine: { lineStyle: { color: t.grid } } }; }
+function eixoCat(dados, fmt) { const t = tok(); return { type: 'category', data: dados, axisLabel: { color: t.muted, formatter: fmt, hideOverlap: true }, axisLine: { lineStyle: { color: t.line } }, axisTick: { show: false } }; }
+
+/** Agrupa a série diária por semana quando o período é longo. */
+function agrupar(datas, series, porSemana) {
+  if (!porSemana) return { datas, series };
+  const nd = [], ns = Object.fromEntries(Object.keys(series).map((k) => [k, []]));
+  for (let i = 0; i < datas.length; i += 7) {
+    nd.push(datas[i]);
+    for (const k in series) {
+      const pedaco = series[k].slice(i, i + 7).filter((v) => v != null);
+      ns[k].push(pedaco.length ? pedaco.reduce((a, b) => a + b, 0) : null);
+    }
+  }
+  return { datas: nd, series: ns };
+}
+
+function graficoSerie(id, datas, s, { moeda = false, nomes = {}, cor } = {}) {
+  const g = grafico(id); if (!g) return;
+  const t = tok(), c = cor || t.s1;
+  const semanal = datas.length > 120;
+  // emenda: o último ponto realizado também começa a linha projetada
+  const { datas: ds, series } = agrupar(datas, { atual: s.atual, prev: s.prev, lo: s.lo || s.prev, hi: s.hi || s.prev, ano1: s.ano1 }, semanal);
+  const ultimoReal = series.atual.reduce((u, v, i) => (v != null ? i : u), -1);
+  const prev = series.prev.map((v, i) => (i === ultimoReal && v == null ? series.atual[i] : v));
+  const fmt = (v) => moeda ? compacto(v, true) : compacto(v);
+  const lo = series.lo.map((v, i) => (i === ultimoReal && v == null ? series.atual[i] : v));
+  const hi = series.hi.map((v, i) => (i === ultimoReal && v == null ? series.atual[i] : v));
+  const banda = hi.map((v, i) => (v == null || lo[i] == null ? null : v - lo[i]));
+  const temBanda = s.lo && banda.some((v) => v);
+  g.setOption({
+    ...baseEixos(),
+    xAxis: eixoCat(ds, (v) => dCurta(v)),
+    yAxis: eixoValor(fmt),
+    tooltip: { ...baseEixos().tooltip, formatter: (ps) => {
+      const i = ps[0].dataIndex;
+      const linhas = [[nomes.atual || 'Realizado', series.atual[i], c], [nomes.prev || 'Projeção', series.prev[i], c], [nomes.ano1 || 'Ano −1', series.ano1[i], t.muted]]
+        .filter((l) => l[1] != null).map((l) => `<span style="display:inline-block;width:10px;height:3px;background:${l[2]};margin-right:6px;vertical-align:middle"></span>${l[0]}: <b>${moeda ? brl(l[1]) : int(l[1])}</b>`);
+      if (temBanda && series.lo[i] != null && series.prev[i] != null) linhas.push(`<span style="color:${t.muted}">faixa 80%: ${fmt(series.lo[i])} – ${fmt(series.hi[i])}</span>`);
+      return `<b>${semanal ? 'Semana de ' : ''}${dBR(ds[i])}</b><br>` + linhas.join('<br>');
+    } },
+    series: [
+      ...(temBanda ? [
+        { name: '_lo', type: 'line', data: lo, stack: 'banda', symbol: 'none', lineStyle: { opacity: 0 }, silent: true, tooltip: { show: false } },
+        { name: 'Faixa 80%', type: 'line', data: banda, stack: 'banda', symbol: 'none', lineStyle: { opacity: 0 }, itemStyle: { color: c, opacity: 0.35 }, areaStyle: { color: c, opacity: 0.12 }, silent: true },
+      ] : []),
+      { name: nomes.ano1 || 'Ano −1', type: 'line', data: series.ano1, symbol: 'none', lineStyle: { width: 1.5, color: t.muted }, itemStyle: { color: t.muted } },
+      { name: nomes.atual || 'Realizado', type: 'line', data: series.atual, symbol: 'none', lineStyle: { width: 2, color: c }, itemStyle: { color: c } },
+      { name: nomes.prev || 'Projeção', type: 'line', data: prev, symbol: 'none', lineStyle: { width: 2, color: c, type: [6, 4] }, itemStyle: { color: c } },
+    ],
+    legend: { ...baseEixos().legend, data: [nomes.atual || 'Realizado', nomes.prev || 'Projeção', ...(temBanda ? ['Faixa 80%'] : []), nomes.ano1 || 'Ano −1'] },
+  }, true);
+  return semanal;
+}
+
+function sparkline(ev, futuras, w = 120, h = 30) {
+  const tot = ev.real.map((v, i) => (v || 0) + (ev.prev[i] || 0));
+  const a1 = ev.ano1;
+  const max = Math.max(1, ...tot, ...a1.map((v) => v || 0));
+  const n = tot.length;
+  if (n < 2) return '';
+  const x = (i) => (i / (n - 1)) * (w - 4) + 2, y = (v) => h - 3 - (v / max) * (h - 6);
+  const path = (arr, de, ate) => arr.slice(de, ate + 1).map((v, k) => `${k ? 'L' : 'M'}${x(de + k).toFixed(1)},${y(v || 0).toFixed(1)}`).join('');
+  const t = tok();
+  const pf = futuras.indexOf(true);
+  const ultPassada = pf === -1 ? n - 1 : Math.max(0, pf - 1);
+  let svg = `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true">`;
+  svg += `<path d="${path(a1, 0, n - 1)}" fill="none" stroke="${t.muted}" stroke-width="1.2" opacity=".8"/>`;
+  if (pf !== 0) svg += `<path d="${path(tot, 0, ultPassada)}" fill="none" stroke="${t.s1}" stroke-width="2" stroke-linecap="round"/>`;
+  if (pf !== -1) svg += `<path d="${path(tot, ultPassada, n - 1)}" fill="none" stroke="${t.s1}" stroke-width="2" stroke-dasharray="3 2"/>`;
+  return svg + '</svg>';
+}
+
+// ------------------------------------------------------------------ VISÃO GERAL
+function cardKpi(nome, k, moeda, extra = '') {
+  const f = moeda ? brl : int;
+  return `<div class="card kpi">
+    <div class="kpi-nome">${nome}</div>
+    <div class="kpi-proj"><small>Projeção do período</small>${moeda ? compacto(k.projecao, true) : compacto(k.projecao)}</div>
+    <div class="kpi-faixa">${k.restante ? `faixa provável: ${moeda ? compacto(k.faixa[0], true) : compacto(k.faixa[0])} – ${moeda ? compacto(k.faixa[1], true) : compacto(k.faixa[1])}` : 'período encerrado: projeção = realizado'}</div>
+    <div class="kpi-linhas">
+      <div><span>Atual (realizado)</span><b>${f(k.atual)}</b></div>
+      <div><span>Ano −1 (período todo)</span><b>${f(k.ano1)}</b></div>
+    </div>
+    <div class="kpi-rodape">Projeção vs ano −1 ${delta(k.cresc_proj)} ${k.restante && k.ano1_trecho ? `· Atual vs ano −1 no mesmo trecho ${delta(k.cresc_atual)}` : ''}${extra}</div>
+  </div>`;
+}
+function renderGeral(d) {
+  const k = d.kpis;
+  $('#cardsKpi').innerHTML =
+    cardKpi('Faturamento', k.faturamento, true) + cardKpi('TC (clientes)', k.tc, false) + cardKpi('Cupons', k.cupons, false)
+    + `<div class="card kpi"><div class="kpi-nome">Ticket médio projetado</div>
+       <div class="kpi-proj"><small>por TC</small>${brl2(k.tm_tc.projecao)}</div>
+       <div class="kpi-linhas"><div><span>por cupom (proj.)</span><b>${brl2(k.tm_cupom.projecao)}</b></div><div><span>por TC ano −1</span><b>${brl2(k.tm_tc.ano1)}</b></div></div>
+       <div class="kpi-rodape">TM por TC vs ano −1 ${delta(k.tm_tc.ano1 ? (k.tm_tc.projecao / k.tm_tc.ano1 - 1) * 100 : null)}</div></div>`;
+  desenharSerieGeral();
+  // marcas
+  const ms = d.marcas.sort((a, b) => b.fat_proj - a.fat_proj);
+  const g = grafico('gMarcas'), t = tok();
+  g.setOption({
+    ...baseEixos(), grid: { left: 8, right: 70, top: 30, bottom: 8, containLabel: true },
+    xAxis: eixoValor((v) => compacto(v, true)), yAxis: { ...eixoCat(ms.map((m) => nomeMarca(m.marca))), inverse: true },
+    tooltip: { ...baseEixos().tooltip, trigger: 'axis', axisPointer: { type: 'shadow' }, formatter: (ps) => {
+      const m = ms[ps[0].dataIndex];
+      return `<b>${esc(nomeMarca(m.marca))}</b><br>Projeção: <b>${brl(m.fat_proj)}</b><br>Ano −1: ${brl(m.fat_ano1)}<br>Crescimento: ${pct(m.cresc)}`;
+    } },
+    series: [
+      { name: 'Projeção', type: 'bar', barWidth: 12, barGap: '30%', data: ms.map((m) => ({ value: m.fat_proj, itemStyle: { color: corMarca(m.marca), borderRadius: [0, 4, 4, 0] } })),
+        label: { show: true, position: 'right', color: t.ink2, fontSize: 11, formatter: (p) => pct(ms[p.dataIndex].cresc) } },
+      { name: 'Ano −1', type: 'bar', barWidth: 12, data: ms.map((m) => m.fat_ano1), itemStyle: { color: t.muted, opacity: .45, borderRadius: [0, 4, 4, 0] } },
+    ],
+    legend: { ...baseEixos().legend, data: ['Projeção', 'Ano −1'], itemHeight: 8 },
+  }, true);
+  // lojas
+  tabela($('#tLojas'), d.lojas, [
+    { k: 'loja', t: 'Loja', f: (v, r) => `<span class="marca-ponto" style="background:${corMarca(r.marca)}"></span>${esc(v)}`, esq: true },
+    { k: 'fat_atual', t: 'Atual', f: brl }, { k: 'fat_proj', t: 'Projeção', f: brl }, { k: 'fat_ano1', t: 'Ano −1', f: brl },
+    { k: 'cresc', t: 'Δ%', f: (v) => (v == null ? '—' : delta(v)) }, { k: 'tc_proj', t: 'TC proj.', f: int }, { k: 'cup_proj', t: 'Cupons proj.', f: int },
+  ], 'fat_proj');
+  // destaques
+  $('#insGeral').innerHTML = insightsGerais(d);
+  const avisos = d.avisos.lojas_sem_valor_cupom;
+  if (d.avisos.filtro_cupom && avisos.length) $('#insGeral').insertAdjacentHTML('beforeend', `<div class="ins"><div class="ins-icone">ℹ️</div><h3>Filtro de valor do cupom</h3><p>${avisos.length} loja(s) sem valor por cupom ficaram de fora: ${esc(avisos.slice(0, 6).join(', '))}${avisos.length > 6 ? '…' : ''}.</p></div>`);
+}
+function desenharSerieGeral() {
+  const d = st.dados['/api/painel']; if (!d) return;
+  const m = st.metrica;
+  const sem = graficoSerie('gSerie', d.serie.datas, d.serie[m], { moeda: m === 'faturamento' });
+  const mod = st.meta.modelo;
+  $('#notaSerie').textContent = `${sem ? 'Valores semanais. ' : ''}Projeção: ${mod.biblioteca}. Faixa = intervalo de 80% do modelo. Ano −1 = mesmas datas 52 semanas antes. Validação (modelo treinado sem o período e comparado ao realizado, faturamento do grupo): ${mod.backtest.estacoes.map((b) => `${b.periodo} ${pct(b.erro_total)}`).join(' · ')} — erro médio ${N1.format(mod.backtest.erro_medio_abs)}%.`;
+}
+function insightsGerais(d) {
+  const k = d.kpis, out = [];
+  const add = (icone, titulo, txt) => out.push(`<div class="ins"><div class="ins-icone">${icone}</div><h3>${titulo}</h3><p>${txt}</p></div>`);
+  const f = k.faturamento;
+  if (f.ano1) add(f.cresc_proj >= 0 ? '📈' : '📉', 'Faturamento projetado', `O período deve fechar em <b>${brl(f.projecao)}</b>, ${f.cresc_proj >= 0 ? 'um adicional de' : 'uma redução de'} <b>${brl(Math.abs(f.adicional))}</b> (${pct(f.cresc_proj)}) sobre o ano anterior.`);
+  else add('📈', 'Faturamento projetado', `O período deve fechar em <b>${brl(f.projecao)}</b>.`);
+  if (k.tc.ano1) add('👥', 'Clientes (TC)', `Projeção de <b>${int(k.tc.projecao)}</b> clientes, <b>${pct(k.tc.cresc_proj)}</b> vs ano −1 (${k.tc.adicional >= 0 ? '+' : ''}${int(k.tc.adicional)}). Cupons: <b>${int(k.cupons.projecao)}</b> (${pct(k.cupons.cresc_proj)}).`);
+  if (k.tm_tc.ano1 && k.tm_tc.projecao) {
+    const v = (k.tm_tc.projecao / k.tm_tc.ano1 - 1) * 100;
+    add('🧾', 'Ticket médio', `TM por TC projetado de <b>${brl2(k.tm_tc.projecao)}</b> contra ${brl2(k.tm_tc.ano1)} no ano −1 (${pct(v)}): o crescimento vem ${Math.abs(v) > Math.abs(k.tc.cresc_proj || 0) ? 'mais do ticket do que do fluxo' : 'mais do fluxo de clientes do que do ticket'}.`);
+  }
+  const ls = d.lojas.filter((l) => l.comparavel && l.cresc != null);
+  if (ls.length > 2) {
+    const top = [...ls].sort((a, b) => b.cresc - a.cresc)[0], pior = [...ls].sort((a, b) => a.cresc - b.cresc)[0];
+    add('🏆', 'Lojas em destaque', `Entre as ${ls.length} lojas comparáveis (abertas nos dois períodos), <b>${esc(top.loja)}</b> lidera o crescimento projetado (${pct(top.cresc)}); <b>${esc(pior.loja)}</b> pede atenção (${pct(pior.cresc)}).`);
+  }
+  const ins = d.insights;
+  if (ins.maior_volume_adicional.length) {
+    const p = ins.maior_volume_adicional[0];
+    add('🍺', 'Produto com maior volume adicional', `<b>${esc(p.produto)}</b>: +${int(p.qtd_adic)} unidades projetadas (${pct(p.cresc_qtd)}), chegando a ${int(p.qtd_proj)} no período.`);
+  }
+  return out.join('');
+}
+
+// ------------------------------------------------------------------ tabela genérica (ordenável)
+function tabela(el, linhas, cols, ordInicial, desc = true) {
+  let ord = ordInicial, dsc = desc;
+  function pinta() {
+    const ls = [...linhas].sort((a, b) => { const x = a[ord], y = b[ord]; if (x == null) return 1; if (y == null) return -1; return (typeof x === 'string' ? x.localeCompare(y) : x - y) * (dsc ? -1 : 1); });
+    el.innerHTML = `<thead><tr>${cols.map((c) => `<th data-k="${c.k}" class="${c.k === ord ? 'ord' + (dsc ? '' : ' asc') : ''}">${c.t}</th>`).join('')}</tr></thead>
+      <tbody>${ls.map((r) => `<tr>${cols.map((c) => `<td class="${c.esq ? 'esq' : ''} ${c.cls || ''}">${c.f ? c.f(r[c.k], r) : esc(r[c.k])}</td>`).join('')}</tr>`).join('')}</tbody>`;
+  }
+  el.onclick = (e) => { const th = e.target.closest('th'); if (!th || !th.dataset.k || th.dataset.k.startsWith('_')) return; if (ord === th.dataset.k) dsc = !dsc; else { ord = th.dataset.k; dsc = true; } pinta(); };
+  pinta();
+}
+
+// ------------------------------------------------------------------ PRODUTOS
+function listaIns(titulo, sub, itens, campo, futuras) {
+  if (!itens.length) return `<div class="card lista-ins"><h2>${titulo}</h2><div class="sub">${sub}</div><p class="muted">Sem dados no recorte.</p></div>`;
+  return `<div class="card lista-ins"><h2>${titulo}</h2><div class="sub">${sub}</div>${itens.map((p) => `
+    <div class="li-prod"><div class="li-nome" title="${esc(p.produto)}">${esc(p.produto)}</div>
+      <div class="li-val">${campo(p)}</div>
+      <div class="li-det">${sparkline(p.ev, futuras, 130, 26)}<span>${int(p.qtd_ano1)} → ${int(p.qtd_proj)} un.</span></div></div>`).join('')}</div>`;
+}
+function renderProdutos(d) {
+  const tp = d.produtos.total, fut = d.produtos.semana_futura;
+  const c = (nome, proj, atual, ano1, cresc, adic, moeda) => `<div class="card kpi"><div class="kpi-nome">${nome}</div>
+    <div class="kpi-proj"><small>Projeção do período</small>${compacto(proj, moeda)}</div>
+    <div class="kpi-linhas"><div><span>Atual</span><b>${moeda ? brl(atual) : int(atual)}</b></div><div><span>Ano −1</span><b>${moeda ? brl(ano1) : int(ano1)}</b></div></div>
+    <div class="kpi-rodape">${delta(cresc)} · adicional projetado <b>${adic >= 0 ? '+' : ''}${moeda ? brl(adic) : int(adic)}</b></div></div>`;
+  $('#cardsProd').innerHTML = c('Quantidade vendida', tp.qtd_proj, tp.qtd, tp.qtd_ano1, tp.cresc_qtd, tp.qtd_adic, false)
+    + c('Valor vendido', tp.valor_proj, tp.valor, tp.valor_ano1, tp.cresc_valor, tp.valor_adic, true)
+    + `<div class="card kpi"><div class="kpi-nome">Mix</div><div class="kpi-proj"><small>Produtos com venda</small>${int(tp.n_produtos)}</div>
+       <div class="kpi-linhas"><div><span>Preço médio proj.</span><b>${brl2(tp.qtd_proj ? tp.valor_proj / tp.qtd_proj : null)}</b></div><div><span>Preço médio ano −1</span><b>${brl2(tp.qtd_ano1 ? tp.valor_ano1 / tp.qtd_ano1 : null)}</b></div></div>
+       <div class="kpi-rodape">${d.avisos.filtro_produto ? 'Filtrado pelos produtos escolhidos' : 'Todos os produtos do recorte'}</div></div>`;
+  const ins = d.insights;
+  $('#insProd').innerHTML =
+    listaIns('📦 Volume adicional projetado', 'maiores ganhos de unidades vs ano −1', ins.maior_volume_adicional, (p) => `<span class="delta pos">+${int(p.qtd_adic)} un.</span>${delta(p.cresc_qtd)}`, fut)
+    + listaIns('🚀 Maior crescimento (%)', 'produtos com ao menos 30 un. no ano −1', ins.maior_crescimento, (p) => `${delta(p.cresc_qtd)}<span class="muted">${p.qtd_adic >= 0 ? '+' : ''}${int(p.qtd_adic)} un.</span>`, fut)
+    + listaIns('⚠️ Atenção: queda projetada', 'maiores perdas de unidades vs ano −1', ins.maior_queda, (p) => `<span class="delta neg">${int(p.qtd_adic)} un.</span>${delta(p.cresc_qtd)}`, fut);
+  st._prodLinhas = d.produtos.linhas; st._prodFut = fut;
+  desenharTabelaProd();
+}
+const colsProd = () => [
+  { k: 'produto', t: 'Produto', esq: true, cls: 'nome', f: (v, r) => `${esc(v)} <span class="tag-fmt">${esc(r.formato)}</span>` },
+  { k: 'qtd', t: 'Qtd', f: (v) => int(v) }, { k: 'valor', t: 'Valor', f: brl },
+  { k: 'qtd_proj', t: 'Proj. qtd', f: (v) => `<b>${int(v)}</b>` }, { k: 'valor_proj', t: 'Proj. valor', f: (v) => `<b>${brl(v)}</b>` },
+  { k: 'qtd_ano1', t: 'Qtd ano −1', f: int }, { k: 'qtd_adic', t: 'Vol. adicional', f: (v) => v == null ? '—' : (v >= 0 ? '+' : '') + int(v) },
+  { k: 'cresc_qtd', t: 'Cresc. %', f: (v) => (v == null ? '<span class="muted">novo</span>' : delta(v)) },
+  { k: '_ev', t: 'Evolução esperada', f: (v, r) => sparkline(r.ev, st._prodFut) },
+];
+function desenharTabelaProd() {
+  const q = $('#buscaProd').value.trim().toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const ls = (st._prodLinhas || []).filter((l) => !q || l.produto.includes(q));
+  tabela($('#tProd'), ls, colsProd(), 'valor_proj');
+}
+
+function csv() {
+  const ls = st._prodLinhas || [];
+  const cab = ['produto', 'formato', 'qtd', 'valor', 'qtd_proj', 'valor_proj', 'qtd_ano1', 'valor_ano1', 'qtd_adic', 'valor_adic', 'cresc_qtd', 'cresc_valor'];
+  const txt = [cab.join(';'), ...ls.map((l) => cab.map((c) => typeof l[c] === 'number' ? String(l[c]).replace('.', ',') : '"' + String(l[c] ?? '').replace(/"/g, '""') + '"').join(';'))].join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['﻿' + txt], { type: 'text/csv;charset=utf-8' }));
+  a.download = `forecast_produtos_${st.f.de}_${st.f.ate}.csv`; a.click();
+}
+
+// ------------------------------------------------------------------ AMSTEL & PRAYA
+const corFam = (k) => getComputedStyle(document.querySelector('.fam-' + k.toLowerCase()) || document.body).getPropertyValue('--fam').trim() || tok().s1;
+function renderFoco(d) {
+  const el = $('#focoConteudo');
+  el.innerHTML = d.familias.map((f) => {
+    const t = f.total, k = f.chave;
+    return `<div class="familia fam-${k.toLowerCase()}">
+      <div class="familia-cab"><h2>${f.nome}</h2><span class="pill">${int(t.n_produtos)} produtos</span><span class="muted">todos os itens com "${f.nome.toUpperCase()}" na descrição</span></div>
+      <div class="cards">
+        ${cardSimples('Quantidade projetada', compacto(t.qtd_proj), `Atual ${int(t.qtd)} · Ano −1 ${int(t.qtd_ano1)}`, t.cresc_qtd)}
+        ${cardSimples('Valor projetado', compacto(t.valor_proj, true), `Atual ${brl(t.valor)} · Ano −1 ${brl(t.valor_ano1)}`, t.cresc_valor)}
+        ${cardSimples('Volume adicional projetado', (t.qtd_adic >= 0 ? '+' : '') + int(t.qtd_adic) + ' un.', `${t.valor_adic >= 0 ? '+' : ''}${brl(t.valor_adic)} em valor vs ano −1`, null)}
+      </div>
+      <div class="grade-2">
+        <div class="card bloco"><h2>Evolução semanal: realizado, projeção e ano −1</h2><div class="grafico" id="gFam${k}" style="height:300px"></div></div>
+        <div class="card bloco"><h2>Por formato: projeção × ano −1 (unidades)</h2><div class="grafico" id="gFmt${k}" style="height:300px"></div></div>
+      </div>
+      <div class="grade-3">
+        ${listaIns('📦 Volume adicional', 'maiores ganhos de unidades', f.insights.maior_volume_adicional, (p) => `<span class="delta pos">+${int(p.qtd_adic)} un.</span>${delta(p.cresc_qtd)}`, f.semana_futura)}
+        ${listaIns('🚀 Maior crescimento', 'mín. 20 un. no ano −1', f.insights.maior_crescimento, (p) => `${delta(p.cresc_qtd)}<span class="muted">${p.qtd_adic >= 0 ? '+' : ''}${int(p.qtd_adic)} un.</span>`, f.semana_futura)}
+        ${listaIns('⚠️ Queda projetada', 'maiores perdas de unidades', f.insights.maior_queda, (p) => `<span class="delta neg">${int(p.qtd_adic)} un.</span>${delta(p.cresc_qtd)}`, f.semana_futura)}
+      </div>
+      <div class="grade-2">
+        <div class="card bloco"><h2>Produtos ${f.nome}</h2><div class="tabela-wrap altura-300"><table class="tabela" id="tFam${k}"></table></div></div>
+        <div class="card bloco"><h2>Lojas ${f.nome}</h2><div class="tabela-wrap altura-300"><table class="tabela" id="tLoj${k}"></table></div></div>
+      </div>
+    </div>`;
+  }).join('');
+  for (const f of d.familias) {
+    const k = f.chave, cor = corFam(k);
+    graficoSemanal('gFam' + k, f, cor);
+    graficoFormato('gFmt' + k, f.formatos, cor);
+    st._prodFut = f.semana_futura;
+    tabela($('#tFam' + k), f.produtos, colsProd().filter((c) => !['valor'].includes(c.k)), 'qtd_proj');
+    tabela($('#tLoj' + k), f.lojas, [
+      { k: 'loja', t: 'Loja', esq: true, f: (v, r) => `<span class="marca-ponto" style="background:${corMarca(r.marca)}"></span>${esc(v)}` },
+      { k: 'qtd', t: 'Atual', f: int }, { k: 'qtd_proj', t: 'Projeção', f: (v) => `<b>${int(v)}</b>` }, { k: 'qtd_ano1', t: 'Ano −1', f: int },
+      { k: 'adic', t: 'Adicional', f: (v) => v == null ? '—' : (v >= 0 ? '+' : '') + int(v) }, { k: 'cresc', t: 'Δ%', f: (v) => v == null ? '—' : delta(v) },
+    ], 'qtd_proj');
+  }
+}
+function cardSimples(nome, valor, sub, cresc) {
+  return `<div class="card kpi"><div class="kpi-nome">${nome}</div><div class="kpi-proj">${valor}</div><div class="kpi-faixa">${sub}</div>${cresc !== null ? `<div class="kpi-rodape">vs ano −1 ${delta(cresc)}</div>` : ''}</div>`;
+}
+function graficoSemanal(id, f, cor) {
+  const ev = f.evolucao, n = ev.real.length;
+  const atual = ev.real.map((v, i) => (f.semana_futura[i] && !v ? null : v + (f.semana_futura[i] ? ev.prev[i] : 0)));
+  const prevS = ev.prev.map((v, i) => (f.semana_futura[i] ? v + ev.real[i] : null));
+  // semana que mistura realizado e projetado: entra nas duas linhas para emendar
+  const primeiraFut = f.semana_futura.indexOf(true);
+  const at = atual.map((v, i) => (primeiraFut !== -1 && i >= primeiraFut ? null : v));
+  if (primeiraFut > 0) prevS[primeiraFut - 1] = at[primeiraFut - 1];
+  graficoSerie(id, f.semanas, { atual: at, prev: prevS, ano1: ev.ano1 }, { cor, nomes: { atual: 'Realizado (un.)', prev: 'Projeção (un.)', ano1: 'Ano −1 (un.)' } });
+  void n;
+}
+function graficoFormato(id, fmts, cor) {
+  const g = grafico(id); if (!g) return;
+  const t = tok();
+  g.setOption({
+    ...baseEixos(), grid: { left: 8, right: 64, top: 30, bottom: 8, containLabel: true },
+    xAxis: eixoValor((v) => compacto(v)), yAxis: { ...eixoCat(fmts.map((x) => x.formato)), inverse: true },
+    tooltip: { ...baseEixos().tooltip, axisPointer: { type: 'shadow' }, formatter: (ps) => { const x = fmts[ps[0].dataIndex]; return `<b>${esc(x.formato)}</b> (${x.produtos} itens)<br>Projeção: <b>${int(x.qtd_proj)}</b> un.<br>Ano −1: ${int(x.qtd_ano1)} un.<br>Adicional: ${x.adic >= 0 ? '+' : ''}${int(x.adic)} · ${pct(x.cresc_qtd)}`; } },
+    series: [
+      { name: 'Projeção', type: 'bar', barWidth: 12, data: fmts.map((x) => x.qtd_proj), itemStyle: { color: cor, borderRadius: [0, 4, 4, 0] },
+        label: { show: true, position: 'right', fontSize: 11, color: t.ink2, formatter: (p) => pct(fmts[p.dataIndex].cresc_qtd) } },
+      { name: 'Ano −1', type: 'bar', barWidth: 12, data: fmts.map((x) => x.qtd_ano1), itemStyle: { color: t.muted, opacity: .45, borderRadius: [0, 4, 4, 0] } },
+    ],
+    legend: { ...baseEixos().legend, data: ['Projeção', 'Ano −1'], itemHeight: 8 },
+  }, true);
+}
+
+// ------------------------------------------------------------------ APRESENTAÇÃO
+function narrativa(f, p) {
+  const t = f.total, b = [];
+  const fm = f.formatos.filter((x) => x.qtd_proj > 0);
+  const totQ = fm.reduce((a, x) => a + x.qtd_proj, 0) || 1;
+  if (fm.length) b.push(`<b>${esc(fm[0].formato)}</b> concentra <b>${N0.format(fm[0].qtd_proj / totQ * 100)}%</b> do volume projetado de ${f.nome}${fm[0].cresc_qtd != null ? ` e varia <b>${pct(fm[0].cresc_qtd)}</b> sobre o ano anterior` : ''}.`);
+  const crescFmt = fm.filter((x) => x.cresc_qtd != null && x.qtd_ano1 > 50).sort((a, c) => c.cresc_qtd - a.cresc_qtd);
+  if (crescFmt.length > 1) b.push(`Formato que mais cresce: <b>${esc(crescFmt[0].formato)}</b> (${pct(crescFmt[0].cresc_qtd)}); o mais fraco é <b>${esc(crescFmt[crescFmt.length - 1].formato)}</b> (${pct(crescFmt[crescFmt.length - 1].cresc_qtd)}).`);
+  const va = f.insights.maior_volume_adicional[0];
+  if (va) b.push(`Maior volume adicional: <b>${esc(va.produto)}</b>, com <b>+${int(va.qtd_adic)} un.</b> (${pct(va.cresc_qtd)}), indo de ${int(va.qtd_ano1)} para ${int(va.qtd_proj)} unidades.`);
+  const mc = f.insights.maior_crescimento[0];
+  if (mc && (!va || mc.produto !== va.produto)) b.push(`Maior crescimento percentual: <b>${esc(mc.produto)}</b> (${pct(mc.cresc_qtd)}).`);
+  const nv = f.insights.novos[0];
+  if (nv) b.push(`Item sem venda no ano −1 que entra forte: <b>${esc(nv.produto)}</b> (${int(nv.qtd_proj)} un. projetadas).`);
+  const ms = f.marcas.filter((m) => m.qtd_proj > 0);
+  if (ms.length > 1) {
+    const lider = ms[0], cres = ms.filter((m) => m.cresc != null && m.qtd_ano1 > 50).sort((a, c) => c.cresc - a.cresc)[0];
+    b.push(`<b>${esc(nomeMarca(lider.marca))}</b> lidera o volume (${N0.format(lider.qtd_proj / totQ * 100)}% do total)${cres && cres.marca !== lider.marca ? `; <b>${esc(nomeMarca(cres.marca))}</b> é a marca que mais acelera (${pct(cres.cresc)})` : ''}.`);
+  }
+  const lj = f.lojas.filter((l) => l.cresc != null && l.qtd_ano1 >= 100).sort((a, c) => c.adic - a.adic)[0];
+  if (lj) b.push(`Loja com maior ganho: <b>${esc(lj.loja)}</b> (+${int(lj.adic)} un., ${pct(lj.cresc)}).`);
+  const q = f.insights.maior_queda[0];
+  if (q) b.push(`Ponto de atenção: <b>${esc(q.produto)}</b> deve vender <b>${int(-q.qtd_adic)} un. a menos</b> (${pct(q.cresc_qtd)}).`);
+  if (!p.tem_ano1) b.push('O período não tem ano anterior na base (dados desde 01/01/2025): sem comparação.');
+  return b;
+}
+function renderApres(d) {
+  const p = d.periodo, el = $('#apresConteudo');
+  const marcas = st.f.marcas.length ? st.f.marcas.map(nomeMarca).join(' · ') : 'Todas as marcas do grupo';
+  const est = (st.atalhos || []).find((a) => a.de === p.de && a.ate === p.ate);
+  const logo = T[marcaAtual()].logo.dark;
+  let html = `<section class="slide slide-capa"><img src="${logo}" alt="">
+    <div class="kicker">Apresentação · ${esc(marcas)}</div>
+    <h2>Amstel &amp; Praya<br>${est ? esc(est.nome) : dBR(p.de) + ' a ' + dBR(p.ate)}</h2>
+    <p>O que já vendemos, o que o modelo projeta até o fim do período e como isso se compara ao ano anterior${p.tem_ano1 ? ` (${dBR(p.ano1_de)} a ${dBR(p.ano1_ate)})` : ''}. ${p.dias_projetados ? `${p.dias_projetados} dos ${p.dias} dias do período são projeção.` : 'Período encerrado: números realizados.'}</p></section>`;
+  for (const f of d.familias) {
+    const t = f.total, k = f.chave.toLowerCase();
+    const verbo = p.dias_projetados ? 'deve vender' : 'vendeu';
+    const manchete = t.cresc_qtd != null
+      ? `${f.nome} ${verbo} <em>${compacto(t.qtd_proj)} unidades</em> no período, <em>${pct(t.cresc_qtd)}</em> ${t.cresc_qtd >= 0 ? 'acima' : 'abaixo'} do ano anterior`
+      : `${f.nome} ${verbo} <em>${compacto(t.qtd_proj)} unidades</em> no período`;
+    html += `<section class="slide fam-${k}"><div class="kicker">${f.nome} · insights</div><h2 class="manchete">${manchete}</h2>
+      <div class="numeros">
+        <div class="numero"><b>${compacto(t.qtd_proj)}</b><span>unidades projetadas</span></div>
+        <div class="numero"><b>${compacto(t.valor_proj, true)}</b><span>em vendas projetadas</span></div>
+        <div class="numero"><b>${t.qtd_adic == null ? '—' : (t.qtd_adic >= 0 ? '+' : '') + compacto(t.qtd_adic)}</b><span>volume adicional vs ano −1</span></div>
+        <div class="numero"><b>${pct(t.cresc_valor)}</b><span>crescimento em valor</span></div>
+        <div class="numero"><b>${f.share_valor == null ? '—' : N1.format(f.share_valor) + '%'}</b><span>da venda de produtos</span></div>
+      </div>
+      <div class="slide-grade"><ul class="bullets">${narrativa(f, p).map((x) => `<li>${x}</li>`).join('')}</ul>
+        <div><div class="grafico" id="gApr${f.chave}" style="height:300px"></div></div></div></section>`;
+  }
+  html += `<section class="slide"><div class="kicker">Comparativo</div><h2 class="manchete">Amstel × Praya por marca</h2>
+    <div class="slide-grade"><div class="grafico" id="gAprMarcas" style="height:340px"></div>
+    <div class="grafico" id="gAprFmt" style="height:340px"></div></div>
+    <p class="nota">Projeção = realizado até ${dBR(st.meta.data_corte)} + previsão Prophet até ${dBR(p.ate)}. Unidades conforme a descrição de cada item no PDV (um balde ou combo conta como 1 unidade).</p></section>`;
+  el.innerHTML = html;
+  for (const f of d.familias) graficoSemanal('gApr' + f.chave, f, corFam(f.chave));
+  // comparativo por marca
+  const marcasTodas = [...new Set(d.familias.flatMap((f) => f.marcas.map((m) => m.marca)))];
+  const g = grafico('gAprMarcas'), t = tok();
+  g.setOption({
+    ...baseEixos(), grid: { left: 8, right: 16, top: 34, bottom: 8, containLabel: true },
+    xAxis: eixoCat(marcasTodas.map(nomeMarca)), yAxis: eixoValor((v) => compacto(v)),
+    tooltip: { ...baseEixos().tooltip, axisPointer: { type: 'shadow' } },
+    series: d.familias.map((f) => ({ name: f.nome + ' (proj. un.)', type: 'bar', barWidth: 16, itemStyle: { color: corFam(f.chave), borderRadius: [4, 4, 0, 0] },
+      data: marcasTodas.map((m) => (f.marcas.find((x) => x.marca === m) || {}).qtd_proj || 0) })),
+    legend: { ...baseEixos().legend, itemHeight: 8 },
+  }, true);
+  const fmts = [...new Set(d.familias.flatMap((f) => f.formatos.map((x) => x.formato)))];
+  const g2 = grafico('gAprFmt');
+  g2.setOption({
+    ...baseEixos(), grid: { left: 8, right: 16, top: 34, bottom: 8, containLabel: true },
+    xAxis: eixoCat(fmts), yAxis: eixoValor((v) => compacto(v)),
+    tooltip: { ...baseEixos().tooltip, axisPointer: { type: 'shadow' } },
+    series: d.familias.map((f) => ({ name: f.nome + ' por formato', type: 'bar', barWidth: 16, itemStyle: { color: corFam(f.chave), borderRadius: [4, 4, 0, 0] },
+      data: fmts.map((x) => (f.formatos.find((y) => y.formato === x) || {}).qtd_proj || 0) })),
+    legend: { ...baseEixos().legend, itemHeight: 8 },
+  }, true);
+  void t;
+}
+
+// ------------------------------------------------------------------ abas, tema, sidebar
+function trocarAba(aba) {
+  st.aba = aba;
+  $$('.aba').forEach((b) => b.classList.toggle('ativa', b.dataset.aba === aba));
+  $$('.painel').forEach((p) => (p.hidden = p.id !== 'aba-' + aba));
+  // filtros que não valem na aba ficam esmaecidos
+  const so = aba === 'apres';
+  for (const id of ['#fLoja', '#fProduto', '#fCupMin']) $(id).closest('.filtro').style.opacity = so ? 0.4 : 1;
+  $('#fCupMin').closest('.filtro').style.opacity = (so || aba === 'foco' || aba === 'produtos') ? 0.4 : 1;
+  $('#fCupMin').closest('.filtro').title = aba === 'geral' ? '' : 'O valor do cupom só se aplica aos indicadores da Visão geral';
+  carregarAba();
+  setTimeout(() => Object.values(st.graficos).forEach((g) => !g.isDisposed() && g.resize()), 50);
+}
+
+async function iniciar() {
+  aplicarTema();
+  $$('.aba').forEach((b) => b.addEventListener('click', () => trocarAba(b.dataset.aba)));
+  $('#segMetrica').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; st.metrica = b.dataset.m; $$('#segMetrica button').forEach((x) => x.classList.toggle('ativo', x === b)); desenharSerieGeral(); });
+  $('#btnTema').addEventListener('click', () => { st.tema = st.tema === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('fc_tema', st.tema); } catch (e) {} aplicarTema(); carregarAba(); });
+  const alternaSb = () => { const o = document.documentElement.classList.toggle('sb-oculta'); try { localStorage.setItem('fc_sidebar', o ? '0' : '1'); } catch (e) {} setTimeout(() => Object.values(st.graficos).forEach((g) => !g.isDisposed() && g.resize()), 280); };
+  $('#btnAbrirSb').addEventListener('click', alternaSb); $('#btnFecharSb').addEventListener('click', alternaSb);
+  if (innerWidth < 860) document.documentElement.classList.add('sb-oculta');
+  $('#btnSair').addEventListener('click', async () => { await fetch('/api/logout', { method: 'POST' }); location.replace('/login'); });
+  $('#buscaProd').addEventListener('input', desenharTabelaProd);
+  $('#btnCsv').addEventListener('click', csv);
+  $('#btnTelaCheia').addEventListener('click', () => { const el = $('#apresConteudo'); document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen && el.requestFullscreen(); });
+  document.addEventListener('fullscreenchange', () => setTimeout(() => Object.values(st.graficos).forEach((g) => !g.isDisposed() && g.resize()), 100));
+
+  st.meta = await api('/api/meta');
+  const m = st.meta.modelo;
+  $('#atualizado').innerHTML = `Dados até <b>${dBR(st.meta.data_corte)}</b><br>atualizado ${dBR(st.meta.atualizado_em.slice(0, 10))} ${st.meta.atualizado_em.slice(11)}`;
+  $('#sbModelo').innerHTML = `<b>Modelo de projeção</b><br>${esc(m.biblioteca)}.<br>${m.lojas_prophet} lojas e ${int(m.produtos_prophet)} produtos com Prophet; ${m.lojas_media} lojas novas e ${int(m.produtos_media)} produtos de baixo giro pela média semanal recente.<br>Horizonte até ${dBR(m.horizonte_ate)}.`;
+  montarFiltros();
+  padraoPeriodo(false);
+  carregarAba();
+}
+iniciar().catch((e) => { if (e.message !== 'login') { console.error(e); $('#periodo').textContent = 'Erro ao carregar: ' + e.message; } });
+})();
