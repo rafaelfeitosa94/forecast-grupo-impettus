@@ -672,7 +672,7 @@ def _familia(ctx: Ctx, key: str):
 
     def realizado(lo_d, hi_d):
         """Unidades e valor (de-para) por grupo, por grupo×semana e por loja."""
-        zq = (np.zeros(G), np.zeros(G), np.zeros((G, nw)), np.zeros(L), np.zeros(L))
+        zq = (np.zeros(G), np.zeros(G), np.zeros((G, nw)), np.zeros(L), np.zeros(L), np.zeros((G, L)))
         lo, hi = max(lo_d, 0), min(hi_d, corte)
         if hi < lo:
             return zq
@@ -686,14 +686,16 @@ def _familia(ctx: Ctx, key: str):
         w = (p["dia"][m][ok] - lo_d) // 7
         return (np.bincount(g, weights=q, minlength=G), np.bincount(g, weights=v, minlength=G),
                 np.bincount(g * nw + w, weights=q, minlength=G * nw).reshape(G, nw),
-                np.bincount(lj, weights=q, minlength=L), np.bincount(lj, weights=v, minlength=L))
+                np.bincount(lj, weights=q, minlength=L), np.bincount(lj, weights=v, minlength=L),
+                np.bincount(g * L + lj, weights=q, minlength=G * L).reshape(G, L))
 
-    q_at, v_at, s_at, ql_at, vl_at = realizado(a, b)
-    q_a1, v_a1, s_a1, ql_a1, vl_a1 = realizado(a - ANO, b - ANO)
+    q_at, v_at, s_at, ql_at, vl_at, gl_at = realizado(a, b)
+    q_a1, v_a1, s_a1, ql_a1, vl_a1, gl_a1 = realizado(a - ANO, b - ANO)
     # ano -1 só no trecho já realizado agora (compara "vende" com o que vendia nas mesmas datas)
     q_a1t, v_a1t = realizado(a - ANO, min(b, corte) - ANO)[:2] if min(b, corte) >= a else (np.zeros(G), np.zeros(G))
     # projeção: previsão diária do produto × participação da loja × unidades do de-para
     q_pv, v_pv, s_pv, ql_pv, vl_pv = np.zeros(G), np.zeros(G), np.zeros((G, nw)), np.zeros(L), np.zeros(L)
+    gl_pv = np.zeros((G, L))
     lo, hi = max(a, corte + 1), min(b, corte + db["H"])
     if hi >= lo:
         ok = ctx.lojas[f["par_loja"]] & base[f["par_prod"]]
@@ -710,6 +712,7 @@ def _familia(ctx: Ctx, key: str):
         v_pv = np.bincount(g, weights=tot * wv, minlength=G)
         ql_pv = np.bincount(pl, weights=tot * wq, minlength=L)
         vl_pv = np.bincount(pl, weights=tot * wv, minlength=L)
+        gl_pv = np.bincount(g * L + pl, weights=tot * wq, minlength=G * L).reshape(G, L)
         dg = np.zeros((G, hi - lo + 1))
         np.add.at(dg, g, diario * wq[:, None])
         full = np.zeros((G, nw * 7))
@@ -749,6 +752,15 @@ def _familia(ctx: Ctx, key: str):
                 "primeira_venda": dstr(prim) if prim < 32767 else None,
                 "ev": {"real": _lista(sa, 1), "prev": _lista(sp, 1), "ano1": _lista(s1, 1)}}
 
+    # lojas onde cada grupo vende no período (realizado + projeção) ou vendeu no ano -1, por volume
+    gl = gl_at + gl_pv
+    nomes_loja = [l["nome"] for l in db["meta"]["lojas"]]
+
+    def lojas_de(gs):
+        q, q1 = gl[gs].sum(0), gl_a1[gs].sum(0)
+        ids = [i for i in np.argsort(-q) if q[i] > 0 or q1[i] > 0]
+        return [{"loja": nomes_loja[i], "qtd_proj": _r(q[i], 0), "qtd_ano1": _r(q1[i], 0)} for i in ids]
+
     nome_marca = db["meta"]["marcas"]
     itens_marca = []
     for g in range(G):
@@ -757,7 +769,7 @@ def _familia(ctx: Ctx, key: str):
         mk, it = divmod(g, I)
         r = linha(q_at[g], v_at[g], q_pj[g], v_pj[g], q_a1[g], v_a1[g], s_at[g], s_pv[g], s_a1[g], prim_g[g], q_a1t[g], v_a1t[g])
         r.update(marca=marcas[mk], item=ITENS[it], produto=f"{ITENS[it]} · {nome_marca.get(marcas[mk], marcas[mk])}",
-                 produtos=sorted(set(prods_g[g])), n_produtos=len(set(prods_g[g])))
+                 produtos=sorted(set(prods_g[g])), n_produtos=len(set(prods_g[g])), lojas=lojas_de([g]))
         itens_marca.append(r)
     itens = []
     for it in range(I):
@@ -769,7 +781,7 @@ def _familia(ctx: Ctx, key: str):
                   s_at[gs].sum(0), s_pv[gs].sum(0), s_a1[gs].sum(0), prim_g[gs].min(), q_a1t[gs].sum(), v_a1t[gs].sum())
         r.update(item=ITENS[it], produto=ITENS[it],
                  marcas=[marcas[mk] for mk in range(M) if q_pj[mk * I + it] > 0 or q_a1[mk * I + it] > 0],
-                 n_produtos=len({x for g in gs for x in prods_g[g]}))
+                 n_produtos=len({x for g in gs for x in prods_g[g]}), lojas=lojas_de(gs))
         itens.append(r)
     itens.sort(key=lambda r: -(r["qtd_proj"] or 0))
     itens_marca.sort(key=lambda r: (marcas.index(r["marca"]), ITENS.index(r["item"])))

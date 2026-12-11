@@ -65,11 +65,12 @@ A aba **Amstel & Praya** e a **Apresentação** (com os logos `web/assets/amstel
 | Mané | 600 ml, Long neck, Caneca, Tulipa (garotinho e chopp promocional entram em Tulipa) |
 | Buteco | 600 ml, Long neck, Caneca, Caldereta (garotinho e chopp 300 ml entram em Caldereta; 500 ml em Caneca) |
 | Espetto | 600 ml, Long neck, Caneca, Tulipa (copo 300/400 ml e garotinho em Tulipa; copo 500 ml em Caneca) |
-| Sirène | 600 ml, Long neck, Chopp |
+| Sirène | 600 ml, Long neck, Chopp, Litrão (Pilsen 1 litro); o growler de 1 L conta como 2 canecas |
 
 - **unidades**: baldes são desmembrados. Um balde de 4 × 600 ml vale 4 unidades de 600 ml, e um balde de long neck soma em Long neck. Um balde sem quantidade no nome recebe a quantidade de outro balde de mesmo preço.
 - **fator_valor**: num combo com comida (espetão, tábua, petisqueira), só a parte da bebida entra no valor, calculada pelo preço médio do item na marca.
-- Os itens marcados "revisar" na coluna `regra` caem em **Outros**, como o growler, o Pilsen 1 litro e o Vibes.
+- O **Amstel Vibes** fica fora da análise (item `Excluir`).
+- Ao passar o mouse sobre um item, aparece em quais lojas ele vende e quanto cada uma representa.
 - No Buteco, o que não é 600 ml, long neck, caneca ou caldereta fica **fora da análise** (item `Excluir`): o chopp liberado, que é uma ação, e o combo Hora do Rufino.
 - Pode editar o CSV à mão. `python depara.py` só acrescenta produtos novos e mantém as linhas editadas; `python depara.py --refazer` regera o arquivo pelas regras. O `publicar.py` roda esse passo sozinho.
 

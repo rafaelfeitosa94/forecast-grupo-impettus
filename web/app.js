@@ -582,7 +582,7 @@ function renderFoco(d) {
     st._prodFut = f.semana_futura; st._sparkCor = cor;
     tabela($('#tIm' + k), f.itens_marca, [
       { k: 'marca', t: 'Marca', esq: true, f: (v) => `<span class="marca-ponto" style="background:${corMarca(v)}"></span>${esc(nomeMarca(v))}` },
-      { k: 'item', t: 'Item', esq: true, cls: 'nome' },
+      { k: 'item', t: 'Item', esq: true, cls: 'nome', f: (v, r) => comDica(esc(v), r) },
       { k: 'n_produtos', t: 'Produtos', f: (v, r) => `<span title="${esc(r.produtos.join('\n'))}" style="border-bottom:1px dotted var(--muted);cursor:help">${int(v)}</span>` },
       { k: 'qtd', t: 'Atual', f: int }, { k: 'qtd_proj', t: 'Proj. qtd', f: (v) => `<b>${int(v)}</b>` },
       { k: 'valor_proj', t: 'Proj. valor', f: (v) => `<b>${brl(v)}</b>` }, { k: 'qtd_ano1', t: 'Qtd ano −1', f: int },
@@ -623,7 +623,7 @@ function graficoItens(id, fmts, cor) {
   g.setOption({
     ...baseEixos(), grid: { left: 8, right: 64, top: 30, bottom: 8, containLabel: true },
     xAxis: eixoValor((v) => compacto(v)), yAxis: { ...eixoCat(fmts.map((x) => x.item)), inverse: true },
-    tooltip: { ...baseEixos().tooltip, axisPointer: { type: 'shadow' }, formatter: (ps) => { const x = fmts[ps[0].dataIndex]; return `<b>${esc(x.item)}</b> (${x.n_produtos} produtos do PDV · ${x.marcas.map(nomeMarca).join(', ')})<br>Projeção: <b>${int(x.qtd_proj)}</b> un.<br>Ano −1: ${int(x.qtd_ano1)} un.<br>Adicional: ${x.adic >= 0 ? '+' : ''}${int(x.adic)} · ${pct(x.cresc_qtd)}<br>Valor proj.: ${brl(x.valor_proj)}<br>1ª venda: ${dBR(x.primeira_venda)}`; } },
+    tooltip: { ...baseEixos().tooltip, axisPointer: { type: 'shadow' }, formatter: (ps) => { const x = fmts[ps[0].dataIndex]; return `<b>${esc(x.item)}</b> (${x.n_produtos} produtos do PDV · ${x.marcas.map(nomeMarca).join(', ')})<br>Projeção: <b>${int(x.qtd_proj)}</b> un.<br>Ano −1: ${int(x.qtd_ano1)} un.<br>Adicional: ${x.adic >= 0 ? '+' : ''}${int(x.adic)} · ${pct(x.cresc_qtd)}<br>Valor proj.: ${brl(x.valor_proj)}<br>1ª venda: ${dBR(x.primeira_venda)}<div style="max-width:320px;white-space:normal;margin-top:6px">${dicaLojas(x)}</div>`; } },
     series: [
       { name: 'Projeção', type: 'bar', barWidth: 12, data: fmts.map((x) => x.qtd_proj), itemStyle: { color: cor, borderRadius: [0, 4, 4, 0] },
         label: { show: true, position: 'right', fontSize: 11, color: t.ink2, formatter: (p) => pct(fmts[p.dataIndex].cresc_qtd) } },
@@ -682,7 +682,7 @@ function cardItem(it, escala, p) {
   const w = (v) => `${Math.max(0, (v || 0) / escala * 100).toFixed(1)}%`;
   const marcas = (it.marcas || [it.marca]).map(nomeMarca).join(' · ');
   return `<div class="item-card">
-    <div class="item-topo"><div><div class="item-nome">${esc(it.item)}</div><div class="item-marcas">${esc(marcas)}</div></div>
+    <div class="item-topo"><div><div class="item-nome">${comDica(esc(it.item), it)}</div><div class="item-marcas">${esc(marcas)}</div></div>
       <span class="status ${cls}">${rot}</span></div>
     <div class="vvv">
       <div><span>Vendeu</span><b>${int(it.qtd_ano1)}</b><small>ano −1<br>${compacto(it.valor_ano1, true)}</small></div>
@@ -710,7 +710,7 @@ const roItens = new ResizeObserver((es) => es.forEach((e) => ajustarItens(e.targ
 /** Período filtrado (fechamento: realizado + projeção) × projeção da janela fixa de 2027, por item e marca. */
 function linhasJanela(f, p) {
   const j = f.janela, chave = (r) => r.marca + '|' + r.item, mapa = {};
-  for (const r of f.itens_marca) mapa[chave(r)] = { marca: r.marca, item: r.item, filtrado: r.qtd_proj || 0, janela: 0 };
+  for (const r of f.itens_marca) mapa[chave(r)] = { marca: r.marca, item: r.item, produto: r.produto, lojas: r.lojas, filtrado: r.qtd_proj || 0, janela: 0 };
   for (const r of j.itens_marca) (mapa[chave(r)] ||= { marca: r.marca, item: r.item, filtrado: 0, janela: 0 }).janela = r.qtd_proj || 0;
   return Object.values(mapa).filter((r) => r.filtrado || r.janela).map((r) => ({ ...r,
     var: r.filtrado ? (r.janela / r.filtrado - 1) * 100 : null,
@@ -732,6 +732,16 @@ function blocoJanela(f, p, jan) {
     </div>
     <div class="tabela-wrap"><table class="tabela" id="tAprJn${f.chave}"></table></div>`;
 }
+/** Insight ao passar o mouse: em quais lojas o item vende (período filtrado: realizado + projeção). */
+function dicaLojas(it) {
+  const ls = (it.lojas || []).filter((l) => l.qtd_proj > 0), nome = it.produto || it.item;
+  if (!ls.length) return `<b>${esc(nome)}</b>: sem venda no período nas lojas do recorte${(it.lojas || []).length ? ` (vendia em ${it.lojas.length} loja(s) no ano −1)` : ''}.`;
+  const tot = ls.reduce((a, l) => a + l.qtd_proj, 0), top = ls.slice(0, 8);
+  const lista = top.map((l) => `<li>${esc(l.loja)}: <b>${int(l.qtd_proj)}</b> un. (${N0.format(l.qtd_proj / tot * 100)}%)</li>`).join('');
+  const frase = ls.length === 1 ? `vende só em <b>${esc(ls[0].loja)}</b>` : `vende em <b>${ls.length} lojas</b>; ${esc(ls[0].loja)} responde por ${N0.format(ls[0].qtd_proj / tot * 100)}% do volume`;
+  return `<b>${esc(nome)}</b> ${frase}.<ul style="margin:6px 0 0;padding-left:16px">${lista}</ul>${ls.length > 8 ? `<span class="muted">+ ${ls.length - 8} loja(s)</span>` : ''}`;
+}
+const comDica = (html, it) => `<span class="com-dica" data-dica="${esc(dicaLojas(it))}">${html}</span>`;
 function renderApres(d) {
   const p = d.periodo, el = $('#apresConteudo');
   const marcas = st.f.marcas.length ? st.f.marcas.map(nomeMarca).join(' · ') : 'Todas as marcas do grupo';
@@ -791,7 +801,7 @@ function renderApres(d) {
     graficoSemanal('gApr' + f.chave, f, corFam(f.chave));
     tabela($('#tAprIm' + f.chave), f.itens_marca, [
       { k: 'marca', t: 'Marca', esq: true, f: (v) => `<span class="marca-ponto" style="background:${corMarca(v)}"></span>${esc(nomeMarca(v))}` },
-      { k: 'item', t: 'Produto', esq: true, f: (v) => `<b>${esc(v)}</b>` },
+      { k: 'item', t: 'Produto', esq: true, f: (v, r) => comDica(`<b>${esc(v)}</b>`, r) },
       { k: 'qtd_ano1', t: 'Vendeu (ano −1)', f: int }, { k: 'qtd', t: 'Vende (atual)', f: int },
       { k: 'qtd_rest', t: 'Venderá', f: (v) => (p.dias_projetados ? int(v) : '—') }, { k: 'qtd_proj', t: 'Fechamento', f: (v) => `<b>${int(v)}</b>` },
       { k: 'cresc_qtd', t: 'Vs ano −1', f: (v) => (v == null ? '<span class="muted">novo</span>' : delta(v)) },
@@ -799,7 +809,7 @@ function renderApres(d) {
     ], 'qtd_proj');
     tabela($('#tAprJn' + f.chave), linhasJanela(f, p), [
       { k: 'marca', t: 'Marca', esq: true, f: (v) => `<span class="marca-ponto" style="background:${corMarca(v)}"></span>${esc(nomeMarca(v))}` },
-      { k: 'item', t: 'Produto', esq: true, f: (v) => `<b>${esc(v)}</b>` },
+      { k: 'item', t: 'Produto', esq: true, f: (v, r) => comDica(`<b>${esc(v)}</b>`, r) },
       { k: 'filtrado', t: 'Período filtrado', f: int }, { k: 'janela', t: d.janela.nome, f: (v) => `<b>${int(v)}</b>` },
       { k: 'var', t: 'Variação', f: (v) => (v == null ? '<span class="muted">—</span>' : delta(v)) },
       { k: 'dia_f', t: 'Média/dia filtrado', f: (v) => N1.format(v) }, { k: 'dia_j', t: 'Média/dia 2027', f: (v) => N1.format(v) },
@@ -841,6 +851,17 @@ function trocarAba(aba) {
   setTimeout(() => Object.values(st.graficos).forEach((g) => !g.isDisposed() && g.resize()), 50);
 }
 
+let _dica;
+document.addEventListener('mouseover', (e) => {
+  const el = e.target.closest('[data-dica]');
+  if (!el) { if (_dica) _dica.hidden = true; return; }
+  if (!_dica) { _dica = document.createElement('div'); _dica.className = 'tooltip-spark dica'; document.body.appendChild(_dica); }
+  _dica.innerHTML = el.dataset.dica; _dica.hidden = false;
+  const r = el.getBoundingClientRect(), w = _dica.offsetWidth, h = _dica.offsetHeight;
+  _dica.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left)) + 'px';
+  _dica.style.top = (r.bottom + h + 12 > innerHeight ? r.top - h - 6 : r.bottom + 6) + 'px';
+});
+addEventListener('scroll', () => { if (_dica) _dica.hidden = true; }, true);
 async function iniciar() {
   aplicarTema();
   $$('.aba').forEach((b) => b.addEventListener('click', () => trocarAba(b.dataset.aba)));

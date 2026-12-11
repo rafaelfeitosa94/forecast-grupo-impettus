@@ -9,7 +9,8 @@ Por marca (pedido do marketing):
   Mané    -> 600 ml, Long neck, Caneca, Tulipa       (garotinho e chopp promocional = Tulipa)
   Buteco  -> 600 ml, Long neck, Caneca, Caldereta    (garotinho e chopp 300 ml = Caldereta; 500 ml = Caneca)
   Espetto -> 600 ml, Long neck, Caneca, Tulipa       (copo 300/400 ml e garotinho = Tulipa; copo 500 ml = Caneca)
-  Sirène  -> 600 ml, Long neck, Chopp
+  Sirène  -> 600 ml, Long neck, Chopp, Litrão (Pilsen 1 litro); growler (1 L de chopp) = 2 canecas
+  Amstel Vibes fica fora da análise (item "Excluir")
 Baldes são desmembrados: os de 600 ml somam em 600 ml, os de long neck em Long neck.
 No Buteco o que não é desses itens (chopp liberado, combo Hora do Rufino) fica fora: item "Excluir".
 
@@ -27,7 +28,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 CSV_PATH = os.path.join(ROOT, "depara_amstel_praya.csv")
 
 FAMILIAS = {"AMSTEL": "Amstel", "PRAYA": "Praya"}
-ITENS = ["600 ml", "Long neck", "Caneca", "Tulipa", "Caldereta", "Chopp", "Lata", "Outros"]
+ITENS = ["600 ml", "Long neck", "Caneca", "Tulipa", "Caldereta", "Chopp", "Litrão", "Lata", "Outros"]
 EXCLUIR = "Excluir"     # item que não entra na análise (ex.: ação de chopp liberado no Buteco)
 CAMPOS = ["familia", "marca", "produto", "item", "unidades", "fator_valor", "regra"]
 
@@ -61,6 +62,8 @@ def unidades(nome: str):
             return int(m.group(1))
     if re.search(r"\bDUPLA\b", n):
         return 2
+    if "GROWLER" in n:                           # 1 litro de chopp = 2 canecas
+        return 2
     if BALDE.search(n):
         return None
     return 1
@@ -75,7 +78,13 @@ def _item(nome: str, marca: str) -> str:
     n = nome
     if re.search(r"LATA|(?<!\d)350\s*ML|(?<!\d)269|(?<!\d)473", n):
         return "Lata"
-    if re.search(r"VIBES|LITRO|GROWLER|LIBERADO|HORA DO", n):
+    if "VIBES" in n:
+        return EXCLUIR
+    if "GROWLER" in n:
+        return "Caneca"
+    if re.search(r"\b1\s*LITRO\b|LITRAO", n):
+        return "Litrão"
+    if re.search(r"LIBERADO|HORA DO", n):
         return "Outros"
     if re.search(r"600|GARRAFA", n):
         return "600 ml"
@@ -130,6 +139,8 @@ def regras(pares, preco_medio):
             else:
                 l["unidades"] = max(1, round(pm / r)) if pm and r else 1
                 notas.append(f"balde sem quantidade no nome: {l['unidades']} un. pelo preço (R$ {pm or 0:.2f} / R$ {r or 0:.2f})")
+        elif "GROWLER" in l["produto"]:
+            notas.append("growler de 1 L = 2 canecas")
         elif l["unidades"] > 1:
             notas.append(f"{l['unidades']} un. pela descrição")
         if COMBO_COMIDA.search(l["produto"]) and pm and r and l["item"] not in ("Outros", EXCLUIR):
@@ -138,7 +149,7 @@ def regras(pares, preco_medio):
         if l["item"] == "Outros":
             notas.append("sem formato definido: revisar")
         if l["item"] == EXCLUIR:
-            notas.append("fora da análise (ação de chopp liberado / fora dos itens do Buteco)")
+            notas.append("fora da análise" + (" (Amstel Vibes)" if "VIBES" in l["produto"] else " (ação de chopp liberado / fora dos itens do Buteco)"))
         l["regra"] = "; ".join(notas)
     return linhas
 
