@@ -21,6 +21,10 @@ if (-not (Test-Path $python)) { $python = (Get-Command python -ErrorAction Silen
 
 "[{0:dd/MM/yyyy HH:mm:ss}] início · python: {1}" -f (Get-Date), $python | Out-File $log -Encoding utf8
 $env:PYTHONIOENCODING = 'utf-8'
+# sem janelas nem perguntas: se a credencial do GitHub falhar, o erro vai para o log em vez de travar a rotina
+# (a conta fica fixa no endereço do repositório: https://rafaelfeitosa94@github.com/...)
+$env:GCM_INTERACTIVE = 'never'
+$env:GIT_TERMINAL_PROMPT = '0'
 # cmd grava a saída do Python como veio (UTF-8); o redirecionamento do PowerShell 5 gravaria em UTF-16
 cmd.exe /c "`"$python`" -u publicar.py $($args -join ' ') >> `"$log`" 2>&1"
 $codigo = $LASTEXITCODE
