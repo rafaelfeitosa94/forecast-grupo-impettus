@@ -190,7 +190,8 @@ button { font-family: inherit; cursor: pointer; }
 .familia-cab .pill { font-size: 11px; }
 
 /* apresentação */
-.apres-barra { display: flex; justify-content: space-between; align-items: center; }
+.apres-barra { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.apres-acoes { display: flex; gap: 8px; }
 .apres { display: flex; flex-direction: column; gap: 22px; }
 .slide { background: var(--card); border: 1px solid var(--line); border-radius: 22px; padding: 38px 44px; position: relative; overflow: hidden; min-height: 460px; }
 .slide::after { content: ""; position: absolute; right: -60px; top: -60px; width: 260px; height: 260px; border-radius: 50%;

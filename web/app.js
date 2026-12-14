@@ -864,6 +864,86 @@ function renderApres(d) {
   }, true);
 }
 
+/** Excel da Apresentação: uma planilha por visão da página (mesmos dados e filtros da tela). */
+function exportarApres() {
+  const d = st.dados['/api/apresentacao'];
+  if (!d) return;
+  const p = d.periodo, jan = d.janela, fams = d.familias, proj = p.dias_projetados > 0;
+  const marcasF = st.f.marcas.length ? st.f.marcas.map(nomeMarca).join(', ') : 'Todas as marcas';
+  const porFam = (fn) => fams.flatMap((f) => fn(f).map((r) => ({ cerveja: f.nome, ...r })));
+  const cCerv = { t: 'Cerveja', k: 'cerveja' }, cMarca = { t: 'Marca', v: (r) => nomeMarca(r.marca) };
+  const abas = [];
+  abas.push({ nome: 'Filtros', titulo: 'Forecast Grupo Impettus · Apresentação Amstel & Praya', cols: [{ t: 'Campo', k: 'a', w: 34 }, { t: 'Valor', k: 'b', w: 60 }], linhas: [
+    { a: 'Período filtrado', b: `${dBR(p.de)} a ${dBR(p.ate)} (${p.dias} dias)` },
+    { a: 'Dias realizados / projetados', b: `${p.dias_realizados} / ${p.dias_projetados}` },
+    { a: 'Comparação (ano −1)', b: p.tem_ano1 ? `${dBR(p.ano1_de)} a ${dBR(p.ano1_ate)}` : 'sem histórico' },
+    { a: 'Marcas', b: marcasF },
+    { a: 'Dados até', b: dBR(st.meta.data_corte) },
+    { a: 'Projeção', b: st.meta.modelo.biblioteca },
+    { a: 'Janela de comparação', b: jan.nome },
+    { a: 'Unidades', b: 'De-para Amstel/Praya: baldes desmembrados, growler = 2 canecas, combos com comida só com a bebida no valor; chopp liberado do Buteco e Amstel Vibes fora.' },
+    { a: 'Gerado em', b: new Date().toLocaleString('pt-BR') },
+  ] });
+  abas.push({ nome: 'Resumo', cols: [cCerv,
+    { t: 'Vendeu ano −1 (un.)', k: 'qtd_ano1', fmt: 'int' }, { t: 'Vendeu ano −1 (R$)', k: 'valor_ano1', fmt: 'brl' },
+    { t: `Vende até ${dBR(st.meta.data_corte)} (un.)`, k: 'qtd', fmt: 'int' }, { t: 'Vende (R$)', k: 'valor', fmt: 'brl' },
+    { t: `Venderá até ${dBR(p.ate)} (un.)`, v: (r) => proj ? r.qtd_proj - r.qtd : null, fmt: 'int' }, { t: 'Venderá (R$)', v: (r) => proj ? r.valor_proj - r.valor : null, fmt: 'brl' },
+    { t: 'Fechamento projetado (un.)', k: 'qtd_proj', fmt: 'int' }, { t: 'Fechamento projetado (R$)', k: 'valor_proj', fmt: 'brl' },
+    { t: 'Vs ano −1 un. (%)', k: 'cresc_qtd', fmt: 'pct' }, { t: 'Vs ano −1 R$ (%)', k: 'cresc_valor', fmt: 'pct' },
+    { t: '% da venda de produtos', k: 'share', fmt: 'dec' }, { t: 'Itens', k: 'n_itens', fmt: 'int' }, { t: 'Produtos do PDV', k: 'n_produtos', fmt: 'int' },
+    { t: '1ª venda', k: 'primeira_venda', fmt: 'data' }],
+    linhas: fams.map((f) => ({ cerveja: f.nome, ...f.total, share: f.share_valor })) });
+  abas.push({ nome: 'Evolução semanal', cols: [cCerv, { t: 'Semana (início)', k: 'semana', fmt: 'data' }, { t: 'Tipo', k: 'tipo' },
+    { t: 'Realizado (un.)', k: 'real', fmt: 'int' }, { t: 'Projeção (un.)', k: 'prev', fmt: 'int' }, { t: 'Total (un.)', v: (r) => r.real + r.prev, fmt: 'int' }, { t: 'Ano −1 (un.)', k: 'ano1', fmt: 'int' }],
+    linhas: porFam((f) => f.semanas.map((s, i) => ({ semana: s, tipo: f.semana_futura[i] ? (f.evolucao.real[i] ? 'Realizado + projeção' : 'Projeção') : 'Realizado',
+      real: f.evolucao.real[i] || 0, prev: f.evolucao.prev[i] || 0, ano1: f.evolucao.ano1[i] }))) });
+  const colsItem = [
+    { t: 'Vendeu ano −1 (un.)', k: 'qtd_ano1', fmt: 'int' }, { t: 'Vende atual (un.)', k: 'qtd', fmt: 'int' },
+    { t: 'Venderá (un.)', v: (r) => proj ? r.qtd_rest : null, fmt: 'int' }, { t: 'Fechamento (un.)', k: 'qtd_proj', fmt: 'int' },
+    { t: 'Vs ano −1 un. (%)', k: 'cresc_qtd', fmt: 'pct' },
+    { t: 'Valor ano −1 (R$)', k: 'valor_ano1', fmt: 'brl' }, { t: 'Valor atual (R$)', k: 'valor', fmt: 'brl' },
+    { t: 'Valor venderá (R$)', v: (r) => proj ? r.valor_rest : null, fmt: 'brl' }, { t: 'Valor projetado (R$)', k: 'valor_proj', fmt: 'brl' },
+    { t: 'Vs ano −1 R$ (%)', k: 'cresc_valor', fmt: 'pct' }, { t: 'Preço médio (R$)', k: 'preco_medio', fmt: 'brl' },
+    { t: 'Produtos do PDV', k: 'n_produtos', fmt: 'int' }, { t: '1ª venda', k: 'primeira_venda', fmt: 'data' }];
+  abas.push({ nome: 'Produto a produto', cols: [cCerv, { t: 'Produto', k: 'item' }, ...colsItem, { t: 'Marcas', v: (r) => (r.marcas || []).map(nomeMarca).join(', ') }],
+    linhas: porFam((f) => f.itens) });
+  abas.push({ nome: 'Por marca', cols: [cCerv, cMarca, { t: 'Produto', k: 'item' }, ...colsItem,
+    { t: 'Lojas com venda', v: (r) => (r.lojas || []).filter((l) => l.qtd_proj > 0).length, fmt: 'int' }],
+    linhas: porFam((f) => [...f.itens_marca].sort((a, b) => (b.qtd_proj || 0) - (a.qtd_proj || 0))) });
+  abas.push({ nome: 'Lojas por produto', cols: [cCerv, cMarca, { t: 'Produto', k: 'item' }, { t: 'Loja', k: 'loja' },
+    { t: 'Fechamento (un.)', k: 'qtd_proj', fmt: 'int' }, { t: 'Ano −1 (un.)', k: 'qtd_ano1', fmt: 'int' }, { t: '% do produto na marca', k: 'part', fmt: 'dec' }],
+    linhas: porFam((f) => f.itens_marca.flatMap((r) => { const tot = (r.lojas || []).reduce((a, l) => a + (l.qtd_proj || 0), 0);
+      return (r.lojas || []).filter((l) => l.qtd_proj || l.qtd_ano1).map((l) => ({ marca: r.marca, item: r.item, ...l, part: tot ? l.qtd_proj / tot * 100 : null })); })) });
+  // período filtrado × janela 2027, só quantidade (mesma conta do bloco da tela)
+  abas.push({ nome: 'Filtrado x 2027 (itens)', cols: [cCerv, { t: 'Produto', k: 'item' },
+    { t: 'Filtrado: vendidas (un.)', k: 'qtd', fmt: 'int' }, { t: 'Filtrado: a vender (un.)', v: (r) => Math.max(0, r.qtd_proj - r.qtd), fmt: 'int' },
+    { t: `Período filtrado ${dBR(p.de)}–${dBR(p.ate)} (un.)`, k: 'qtd_proj', fmt: 'int' }, { t: `${jan.nome} projeção (un.)`, k: 'jan', fmt: 'int' },
+    { t: 'Variação (un.)', v: (r) => r.jan - r.qtd_proj, fmt: 'int' }, { t: 'Variação (%)', v: (r) => r.qtd_proj ? (r.jan / r.qtd_proj - 1) * 100 : null, fmt: 'pct' },
+    { t: 'Média/dia filtrado', v: (r) => r.qtd_proj / p.dias, fmt: 'dec' }, { t: 'Média/dia 2027', v: (r) => r.jan / r.dias_j, fmt: 'dec' },
+    { t: 'Variação por dia (%)', v: (r) => r.qtd_proj ? ((r.jan / r.dias_j) / (r.qtd_proj / p.dias) - 1) * 100 : null, fmt: 'pct' }],
+    linhas: porFam((f) => { const jIt = Object.fromEntries(f.janela.itens.map((x) => [x.item, x.qtd_proj || 0]));
+      const nomes = [...new Set([...f.itens.map((x) => x.item), ...f.janela.itens.map((x) => x.item)])];
+      return nomes.map((n) => { const x = f.itens.find((y) => y.item === n) || { item: n, qtd: 0, qtd_proj: 0 };
+        return { item: n, qtd: x.qtd || 0, qtd_proj: x.qtd_proj || 0, jan: jIt[n] || 0, dias_j: f.janela.dias }; })
+        .filter((x) => x.qtd_proj || x.jan).sort((a, b) => Math.max(b.qtd_proj, b.jan) - Math.max(a.qtd_proj, a.jan)); }) });
+  abas.push({ nome: 'Filtrado x 2027 (por marca)', cols: [cCerv, cMarca, { t: 'Produto', k: 'item' },
+    { t: 'Período filtrado (un.)', k: 'filtrado', fmt: 'int' }, { t: `${jan.nome} (un.)`, k: 'janela', fmt: 'int' },
+    { t: 'Variação (%)', k: 'var', fmt: 'pct' }, { t: 'Média/dia filtrado', k: 'dia_f', fmt: 'dec' }, { t: 'Média/dia 2027', k: 'dia_j', fmt: 'dec' },
+    { t: 'Variação por dia (%)', k: 'var_dia', fmt: 'pct' }],
+    linhas: porFam((f) => linhasJanela(f, p).sort((a, b) => b.janela - a.janela)) });
+  abas.push({ nome: 'Comparativo por marca', cols: [cCerv, cMarca, { t: 'Fechamento (un.)', k: 'qtd_proj', fmt: 'int' }, { t: 'Ano −1 (un.)', k: 'qtd_ano1', fmt: 'int' },
+    { t: 'Valor projetado (R$)', k: 'valor_proj', fmt: 'brl' }, { t: 'Valor ano −1 (R$)', k: 'valor_ano1', fmt: 'brl' }, { t: 'Vs ano −1 (%)', k: 'cresc', fmt: 'pct' }],
+    linhas: porFam((f) => f.marcas) });
+  const fmts = [...new Set(fams.flatMap((f) => f.itens.map((x) => x.item)))];
+  abas.push({ nome: 'Comparativo por produto', cols: [{ t: 'Produto', k: 'item' },
+    ...fams.map((f) => ({ t: `${f.nome} fechamento (un.)`, v: (r) => r[f.chave] || 0, fmt: 'int' })), { t: 'Total (un.)', v: (r) => fams.reduce((a, f) => a + (r[f.chave] || 0), 0), fmt: 'int' }],
+    linhas: fmts.map((x) => ({ item: x, ...Object.fromEntries(fams.map((f) => [f.chave, (f.itens.find((y) => y.item === x) || {}).qtd_proj || 0])) })) });
+  abas.push({ nome: 'Lojas', cols: [cCerv, { t: 'Loja', k: 'loja' }, cMarca, { t: 'Fechamento (un.)', k: 'qtd_proj', fmt: 'int' }, { t: 'Ano −1 (un.)', k: 'qtd_ano1', fmt: 'int' },
+    { t: 'Adicional (un.)', k: 'adic', fmt: 'int' }, { t: 'Vs ano −1 (%)', k: 'cresc', fmt: 'pct' }, { t: 'Valor projetado (R$)', k: 'valor_proj', fmt: 'brl' }],
+    linhas: porFam((f) => f.lojas) });
+  window.XLSX_MIN.baixar(`apresentacao_amstel_praya_${p.de}_a_${p.ate}.xlsx`, abas);
+}
+
 // ------------------------------------------------------------------ abas, tema, sidebar
 function trocarAba(aba) {
   st.aba = aba;
@@ -900,6 +980,7 @@ async function iniciar() {
   $('#btnSair').addEventListener('click', async () => { await fetch('/api/logout', { method: 'POST' }); location.replace('/login'); });
   $('#buscaProd').addEventListener('input', desenharTabelaProd);
   $('#btnCsv').addEventListener('click', csv);
+  $('#btnExcelApres').addEventListener('click', exportarApres);
   $('#btnTelaCheia').addEventListener('click', () => { const el = $('#apresConteudo'); document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen && el.requestFullscreen(); });
   document.addEventListener('fullscreenchange', () => setTimeout(() => Object.values(st.graficos).forEach((g) => !g.isDisposed() && g.resize()), 100));
 

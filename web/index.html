@@ -153,7 +153,8 @@
     <section class="painel" id="aba-apres" hidden>
       <div class="apres-barra">
         <span class="muted">Esta aba segue somente os filtros de <b>Data</b> e <b>Marca</b>.</span>
-        <button class="btn btn-ghost" id="btnTelaCheia">⛶ Tela cheia</button>
+        <span class="apres-acoes"><button class="btn btn-ghost" id="btnExcelApres" title="Baixa um Excel com uma planilha para cada visão desta página">⬇ Baixar dados (Excel)</button>
+          <button class="btn btn-ghost" id="btnTelaCheia">⛶ Tela cheia</button></span>
       </div>
       <div id="apresConteudo" class="apres"></div>
     </section>
@@ -161,6 +162,7 @@
 </div>
 
 <div class="tooltip-spark" id="tipSpark" hidden></div>
+<script src="xlsx.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
